@@ -56,6 +56,14 @@ const emptyTeamMember = {
   observacao: "",
 };
 
+const emptyInvite = {
+  nome: "",
+  email: "",
+  cargo: "",
+  perfil: "marinheiro",
+  papel: "membro",
+};
+
 const statusOptions = [
   ["todos", "Todos"],
   ["aguardando", "Aguardando"],
@@ -90,6 +98,12 @@ const availabilityOptions = [
   ["folga", "Folga"],
   ["indisponivel", "Indisponivel"],
 ];
+
+const workerProfileLabels = {
+  marinheiro: "Marinheiro / tripulacao",
+  marinharia: "Marinharia / limpeza",
+  tecnico: "Tecnico de manutencao",
+};
 
 const photoCategories = [
   ["geral", "Geral"],
@@ -160,12 +174,16 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   const [clientForm, setClientForm] = useState(emptyClient);
   const [boatForm, setBoatForm] = useState(emptyBoat);
   const [teamForm, setTeamForm] = useState(emptyTeamMember);
+  const [inviteForm, setInviteForm] = useState(emptyInvite);
   const [editingClientId, setEditingClientId] = useState(null);
   const [editingBoatId, setEditingBoatId] = useState(null);
   const [editingTeamId, setEditingTeamId] = useState(null);
   const [clientMessage, setClientMessage] = useState("");
   const [boatMessage, setBoatMessage] = useState("");
   const [teamMessage, setTeamMessage] = useState("");
+  const [lastInviteLink, setLastInviteLink] = useState("");
+  const [savingInvite, setSavingInvite] = useState(false);
+  const [showTeamInvite, setShowTeamInvite] = useState(false);
   const [agendaResponsavel, setAgendaResponsavel] = useState("todos");
   const [clientHistory, setClientHistory] = useState(null);
   const [boatHistory, setBoatHistory] = useState(null);
@@ -823,6 +841,53 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     setTeamMessage("");
   };
 
+  const updateInviteForm = (field, value) => {
+    setInviteForm((current) => ({
+      ...current,
+      [field]: value,
+      ...(field === "perfil" ? {
+        cargo: current.cargo || workerProfileLabels[value] || "",
+      } : {}),
+    }));
+    setTeamMessage("");
+    setLastInviteLink("");
+  };
+
+  const createTeamInvite = async (event) => {
+    event.preventDefault();
+    setSavingInvite(true);
+    setTeamMessage("");
+    setLastInviteLink("");
+    try {
+      const convite = await api.empresa.criarConvite(inviteForm);
+      setLastInviteLink(convite.link);
+      setInviteForm(emptyInvite);
+      setTeamMessage("Link de funcionario gerado com sucesso.");
+    } catch (err) {
+      setTeamMessage(err.message || "Nao foi possivel gerar o link do funcionario");
+    } finally {
+      setSavingInvite(false);
+    }
+  };
+
+  const copyInviteLink = async (link) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setTeamMessage("Link copiado para enviar ao funcionario.");
+    } catch {
+      setTeamMessage("Nao consegui copiar automaticamente. Selecione o link e copie manualmente.");
+    }
+  };
+
+  const shareInviteLink = (link) => {
+    const text = [
+      `Convite para entrar na equipe ${profile.company?.name || "BORDO"}`,
+      "Crie sua senha pelo link abaixo para ver suas tarefas, registrar fotos e informar o que foi feito:",
+      link,
+    ].join("\n");
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  };
+
   const clearTeamForm = () => {
     setTeamForm(emptyTeamMember);
     setEditingTeamId(null);
@@ -841,6 +906,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     });
     setEditingTeamId(member.id);
     setTeamMessage("");
+    setTimeout(() => document.querySelector("[data-team-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const saveTeamMember = async (event) => {
@@ -1247,11 +1313,24 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
       case "equipe":
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Equipe operacional</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{equipe.length} prestadores</div>
-              <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                Cadastre limpeza, marinharia, marinheiro, mecanica, eletrica e outros responsaveis por OS.
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "end", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Equipe operacional</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{equipe.length} prestadores</div>
+                <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
+                  Convide funcionarios, cadastre prestadores e acompanhe tarefas executadas.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <button type="button" onClick={() => setShowTeamInvite((value) => !value)} style={primarySmallButton}>
+                  {showTeamInvite ? "Fechar convite" : "Convidar funcionario"}
+                </button>
+                <button type="button" onClick={() => {
+                  clearTeamForm();
+                  setTimeout(() => document.querySelector("[data-team-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                }} style={ghostButton}>
+                  Novo prestador
+                </button>
               </div>
             </div>
 
@@ -1259,14 +1338,61 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
 
             <ProductivityPanel produtividade={produtividade} />
 
-            <form onSubmit={saveTeamMember} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
+            {showTeamInvite && (
+              <form onSubmit={createTeamInvite} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: "rgba(35,210,226,0.22)" }}>
+                <div>
+                  <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Link para funcionario</div>
+                  <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
+                    O funcionario abre o link, cria a propria senha e entra vinculado a esta empresa.
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+                  <Field label="Nome opcional">
+                    <input value={inviteForm.nome} onChange={(event) => updateInviteForm("nome", event.target.value)} style={inputStyle} />
+                  </Field>
+                  <Field label="E-mail opcional">
+                    <input type="email" value={inviteForm.email} onChange={(event) => updateInviteForm("email", event.target.value)} style={inputStyle} />
+                  </Field>
+                  <Field label="Cargo">
+                    <input value={inviteForm.cargo} onChange={(event) => updateInviteForm("cargo", event.target.value)} placeholder="Ex.: Marinheiro, limpeza..." style={inputStyle} />
+                  </Field>
+                  <Field label="Area">
+                    <select value={inviteForm.perfil} onChange={(event) => updateInviteForm("perfil", event.target.value)} style={inputStyle}>
+                      {Object.entries(workerProfileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Permissao">
+                    <select value={inviteForm.papel} onChange={(event) => updateInviteForm("papel", event.target.value)} style={inputStyle}>
+                      <option value="membro">Funcionario: ve e executa tarefas atribuidas</option>
+                      <option value="tecnico">Tecnico: permissao tecnica avancada</option>
+                      <option value="gestor">Gestor: acessa area administrativa</option>
+                    </select>
+                  </Field>
+                </div>
+                <button type="submit" disabled={savingInvite} style={primarySmallButton}>
+                  {savingInvite ? "Gerando..." : "Gerar link"}
+                </button>
+                {lastInviteLink && (
+                  <div style={{ background: "rgba(23,168,189,0.10)", border: "1px solid rgba(23,168,189,0.18)", borderRadius: 14, padding: 12 }}>
+                    <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, marginBottom: 8 }}>Link pronto</div>
+                    <input readOnly value={lastInviteLink} style={{ ...inputStyle, width: "100%" }} />
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                      <button type="button" onClick={() => copyInviteLink(lastInviteLink)} style={ghostButton}>Copiar link</button>
+                      <button type="button" onClick={() => shareInviteLink(lastInviteLink)} style={primarySmallButton}>Enviar WhatsApp</button>
+                    </div>
+                  </div>
+                )}
+              </form>
+            )}
+
+            <form data-team-form onSubmit={saveTeamMember} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: editingTeamId ? "rgba(247,181,80,0.35)" : panelStyle.borderColor }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
                 <div>
                   <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>
-                    {editingTeamId ? "Editar prestador" : "Novo prestador"}
+                    {editingTeamId ? "Editando prestador" : "Cadastrar prestador"}
                   </div>
                   <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
-                    Função e disponibilidade ajudam a organizar agenda e OS.
+                    Edite funcao, telefone, documentos e disponibilidade da equipe.
                   </div>
                 </div>
                 {editingTeamId && <button type="button" onClick={clearTeamForm} style={ghostButton}>Cancelar</button>}
@@ -1298,7 +1424,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               <Field label="Observacao">
                 <textarea value={teamForm.observacao} onChange={(event) => updateTeamForm("observacao", event.target.value)} style={{ ...inputStyle, minHeight: 72, resize: "vertical" }} />
               </Field>
-              <button type="submit" style={primarySmallButton}>{editingTeamId ? "Salvar prestador" : "Cadastrar prestador"}</button>
+              <button type="submit" style={primarySmallButton}>{editingTeamId ? "Salvar alteracoes" : "Cadastrar prestador"}</button>
             </form>
 
             <div className="bordo-list-grid">
