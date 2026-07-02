@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
+const { isPlatformAdmin } = require("../middleware.cjs");
 const { trialEndsAt } = require("../planos.cjs");
 
 const router = express.Router();
@@ -14,7 +15,7 @@ function createToken(user) {
 
 function publicUser(user) {
   const { senha, ...safeUser } = user;
-  return safeUser;
+  return { ...safeUser, platform_admin: isPlatformAdmin(user) };
 }
 
 function slugify(value) {
@@ -127,7 +128,7 @@ router.get("/me", auth, async (req, res) => {
      WHERE u.id = ?`,
   ).get(req.usuario.id);
 
-  return res.json(user);
+  return res.json({ ...user, platform_admin: isPlatformAdmin(user) });
 });
 
 module.exports = router;

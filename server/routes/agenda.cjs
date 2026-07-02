@@ -5,7 +5,7 @@ const auth = require("../middleware.cjs");
 const router = express.Router();
 
 function hasFullAgendaAccess(usuario) {
-  return ["proprietario", "gestor"].includes(usuario.papel) || usuario.perfil === "gestor";
+  return ["proprietario", "gestor"].includes(usuario.papel);
 }
 
 async function getUsuarioMembro(usuario) {

@@ -3,15 +3,12 @@ const crypto = require("crypto");
 const QRCode = require("qrcode");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
-const { requireAccess } = require("../middleware.cjs");
+const { requireRoles } = require("../middleware.cjs");
 const { audit } = require("../audit.cjs");
 const { preparePhotoPayload } = require("../photo-storage.cjs");
 
 const router = express.Router();
-const canManage = requireAccess({
-  roles: ["proprietario", "gestor", "tecnico"],
-  profiles: ["gestor", "tecnico", "marinharia"],
-});
+const canManage = requireRoles("proprietario", "gestor");
 const allowedPhotoCategories = ["geral", "antes", "durante", "depois", "documento"];
 
 function clean(value) {
@@ -60,7 +57,7 @@ async function validClientId(value, empresaId) {
   return cliente ? id : null;
 }
 
-router.get("/", auth, async (req, res) => {
+router.get("/", auth, canManage, async (req, res) => {
   const embarcacoes = await db.prepare(
     `SELECT e.*, c.nome AS cliente_nome
      FROM embarcacoes e
@@ -71,7 +68,7 @@ router.get("/", auth, async (req, res) => {
   return res.json(embarcacoes);
 });
 
-router.get("/alertas", auth, async (req, res) => {
+router.get("/alertas", auth, canManage, async (req, res) => {
   const embarcacoes = await db.prepare(
     `SELECT e.*, c.nome AS cliente_nome
      FROM embarcacoes e
@@ -104,7 +101,7 @@ router.get("/alertas", auth, async (req, res) => {
   return res.json(alertas);
 });
 
-router.get("/:id/qrcode", auth, async (req, res) => {
+router.get("/:id/qrcode", auth, canManage, async (req, res) => {
   const embarcacao = await getEmbarcacao(req.params.id, req.usuario.empresa_id);
   if (!embarcacao) return res.status(404).json({ erro: "Embarcacao nao encontrada" });
 
@@ -115,7 +112,7 @@ router.get("/:id/qrcode", auth, async (req, res) => {
   return res.json({ token, url, svg });
 });
 
-router.get("/:id/historico", auth, async (req, res) => {
+router.get("/:id/historico", auth, canManage, async (req, res) => {
   const embarcacao = await getEmbarcacao(req.params.id, req.usuario.empresa_id);
   if (!embarcacao) return res.status(404).json({ erro: "Embarcacao nao encontrada" });
 
@@ -128,7 +125,7 @@ router.get("/:id/historico", auth, async (req, res) => {
   return res.json({ embarcacao, ordens });
 });
 
-router.get("/:id/fotos", auth, async (req, res) => {
+router.get("/:id/fotos", auth, canManage, async (req, res) => {
   const embarcacao = await getEmbarcacao(req.params.id, req.usuario.empresa_id);
   if (!embarcacao) return res.status(404).json({ erro: "Embarcacao nao encontrada" });
 

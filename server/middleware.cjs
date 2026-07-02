@@ -3,6 +3,16 @@ const db = require("./database.cjs");
 
 const JWT_SECRET = process.env.JWT_SECRET || "bordo-secret-key-2026";
 
+function isPlatformAdmin(user) {
+  if (!user) return false;
+  if (user.papel === "admin_bordo") return true;
+  const allowedEmails = String(process.env.BORDO_PLATFORM_ADMIN_EMAILS || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  return allowedEmails.includes(String(user.email || "").trim().toLowerCase());
+}
+
 async function authMiddleware(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith("Bearer ")) {
@@ -49,6 +59,13 @@ function requireAccess({ roles = [], profiles = [] }) {
   };
 }
 
+function requirePlatformAdmin(req, res, next) {
+  if (isPlatformAdmin(req.usuario)) return next();
+  return res.status(403).json({ erro: "Acesso restrito ao admin da plataforma BORDO" });
+}
+
 module.exports = authMiddleware;
 module.exports.requireRoles = requireRoles;
 module.exports.requireAccess = requireAccess;
+module.exports.requirePlatformAdmin = requirePlatformAdmin;
+module.exports.isPlatformAdmin = isPlatformAdmin;

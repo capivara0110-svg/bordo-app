@@ -126,7 +126,7 @@ function money(value) {
   return Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
-export default function GestorMarina({ profile, onLogout, onCompany }) {
+export default function GestorMarina({ profile, onLogout, onCompany, onPlatformAdmin }) {
   const [tab, setTab] = useState("dashboard");
 
   // Dados da API
@@ -1739,6 +1739,15 @@ export default function GestorMarina({ profile, onLogout, onCompany }) {
           <span style={{ fontSize: 20 }}>🏢</span>
           <span style={{ fontSize: 10, fontWeight: 700, color: C.white }}>Empresa</span>
         </button>
+        {profile.platformAdmin && (
+          <button onClick={onPlatformAdmin} style={{
+            display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
+            background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px", opacity: 0.75
+          }}>
+            <span style={{ fontSize: 20 }}>🛡️</span>
+            <span style={{ fontSize: 10, fontWeight: 700, color: C.white }}>BORDO</span>
+          </button>
+        )}
         <button onClick={onLogout} style={{
           display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
           background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px", opacity: 0.4

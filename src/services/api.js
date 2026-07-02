@@ -139,6 +139,12 @@ export const api = {
         method: "PUT",
         body: JSON.stringify(dados),
       }),
+    platformAdmin: () => request("/assinaturas/platform-admin"),
+    atualizarPlatformAdmin: (empresaId, dados) =>
+      request(`/assinaturas/platform-admin/${empresaId}`, {
+        method: "PUT",
+        body: JSON.stringify(dados),
+      }),
   },
 
   // ─── DIÁRIO ──────────────────────────────────────────

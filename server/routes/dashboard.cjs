@@ -1,20 +1,17 @@
 const express = require("express");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
-const { requireAccess } = require("../middleware.cjs");
+const { requireRoles } = require("../middleware.cjs");
 
 const router = express.Router();
-const canViewProductivity = requireAccess({
-  roles: ["proprietario", "gestor"],
-  profiles: ["gestor"],
-});
+const canUseAdminApp = requireRoles("proprietario", "gestor");
 
 async function count(sql, empresaId, ...params) {
   const row = await db.prepare(sql).get(empresaId, ...params);
   return Number(row.total);
 }
 
-router.get("/", auth, async (req, res) => {
+router.get("/", auth, canUseAdminApp, async (req, res) => {
   const empresaId = req.usuario.empresa_id;
   const [
     totalOS,
@@ -56,7 +53,7 @@ router.get("/", auth, async (req, res) => {
   });
 });
 
-router.get("/produtividade", auth, canViewProductivity, async (req, res) => {
+router.get("/produtividade", auth, canUseAdminApp, async (req, res) => {
   const empresaId = req.usuario.empresa_id;
   const dias = Math.min(Math.max(Number(req.query.dias) || 30, 1), 180);
   const desde = new Date(Date.now() - dias * 86400000).toISOString();

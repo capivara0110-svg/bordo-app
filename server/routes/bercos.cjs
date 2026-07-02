@@ -6,7 +6,7 @@ const { requireRoles } = require("../middleware.cjs");
 const router = express.Router();
 const canManage = requireRoles("proprietario", "gestor");
 
-router.get("/", auth, async (req, res) => {
+router.get("/", auth, canManage, async (req, res) => {
   const bercos = await db.prepare(
     "SELECT * FROM bercos WHERE empresa_id = ? ORDER BY numero",
   ).all(req.usuario.empresa_id);

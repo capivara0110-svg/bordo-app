@@ -1,13 +1,10 @@
 const express = require("express");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
-const { requireAccess } = require("../middleware.cjs");
+const { requireRoles } = require("../middleware.cjs");
 
 const router = express.Router();
-const canManage = requireAccess({
-  roles: ["proprietario", "gestor", "tecnico"],
-  profiles: ["gestor", "tecnico", "marinharia"],
-});
+const canManage = requireRoles("proprietario", "gestor");
 
 function clean(value) {
   return String(value || "").trim();
@@ -19,14 +16,14 @@ async function getCliente(id, empresaId) {
   ).get(id, empresaId);
 }
 
-router.get("/", auth, async (req, res) => {
+router.get("/", auth, canManage, async (req, res) => {
   const clientes = await db.prepare(
     "SELECT * FROM clientes WHERE empresa_id = ? ORDER BY nome",
   ).all(req.usuario.empresa_id);
   return res.json(clientes);
 });
 
-router.get("/:id/historico", auth, async (req, res) => {
+router.get("/:id/historico", auth, canManage, async (req, res) => {
   const cliente = await getCliente(req.params.id, req.usuario.empresa_id);
   if (!cliente) return res.status(404).json({ erro: "Cliente nao encontrado" });
 

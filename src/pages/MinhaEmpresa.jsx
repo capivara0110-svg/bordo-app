@@ -34,6 +34,12 @@ const profileLabels = {
   marinheiro: "Tripulacao",
 };
 
+const workerProfileLabels = {
+  marinheiro: "Marinheiro / tripulacao",
+  marinharia: "Marinharia / limpeza",
+  tecnico: "Tecnico de manutencao",
+};
+
 const metricLabels = {
   usuarios: "Usuarios",
   ordensMes: "OS no mes",
@@ -50,7 +56,7 @@ const billingStatusLabels = {
   blocked: "Bloqueada",
 };
 
-export default function MinhaEmpresa({ profile, onBack, onLegal }) {
+export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin }) {
   const [company, setCompany] = useState(null);
   const [members, setMembers] = useState([]);
   const [invites, setInvites] = useState([]);
@@ -169,6 +175,15 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
     }
   };
 
+  const shareInviteLink = (link) => {
+    const text = [
+      `Convite para entrar na equipe ${company?.nome || "BORDO"}`,
+      "Crie sua senha pelo link abaixo para ver suas tarefas, registrar fotos e informar o que foi feito:",
+      link,
+    ].join("\n");
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  };
+
   const createCheckout = async (plano) => {
     setError("");
     setMessage("");
@@ -215,22 +230,47 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                   {company.slug}
                 </div>
               </div>
-              <div style={{ textAlign: "right" }}>
-                <div style={{ ...eyebrowStyle, color: C.gold }}>Plano atual</div>
-                <div style={{ color: C.white, fontWeight: 800, textTransform: "capitalize", marginTop: 5 }}>
-                  {company.assinatura?.nome || company.plano}
+              {canManage ? (
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ ...eyebrowStyle, color: C.gold }}>Plano atual</div>
+                  <div style={{ color: C.white, fontWeight: 800, textTransform: "capitalize", marginTop: 5 }}>
+                    {company.assinatura?.nome || company.plano}
+                  </div>
+                  <div style={{
+                    color: company.assinatura?.ativo ? C.green : "#ffaaa2",
+                    fontSize: 11,
+                    marginTop: 4,
+                  }}>
+                    {company.assinatura?.ativo ? trialText(company.assinatura) : "Plano inativo"}
+                  </div>
                 </div>
-                <div style={{
-                  color: company.assinatura?.ativo ? C.green : "#ffaaa2",
-                  fontSize: 11,
-                  marginTop: 4,
-                }}>
-                  {company.assinatura?.ativo ? trialText(company.assinatura) : "Plano inativo"}
+              ) : (
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ ...eyebrowStyle, color: C.green }}>Acesso</div>
+                  <div style={{ color: C.white, fontWeight: 800, marginTop: 5 }}>
+                    Funcionario
+                  </div>
+                  <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, marginTop: 4 }}>
+                    Tarefas atribuidas
+                  </div>
                 </div>
-              </div>
+              )}
             </section>
 
-            {company.assinatura && (
+            {profile.platformAdmin && (
+              <section style={{ ...cardStyle, marginTop: 12, borderColor: "rgba(247,181,80,0.22)", background: "rgba(247,181,80,0.08)" }}>
+                <div>
+                  <div style={{ ...eyebrowStyle, color: C.gold }}>Admin BORDO</div>
+                  <div style={{ color: C.white, fontWeight: 900, marginTop: 4 }}>Painel da plataforma</div>
+                  <div style={{ color: "rgba(255,255,255,0.45)", fontSize: 12, marginTop: 4 }}>
+                    Empresas, planos e status comercial ficam separados da operacao do cliente.
+                  </div>
+                </div>
+                <button type="button" onClick={onPlatformAdmin} style={smallPrimaryButton}>Abrir admin</button>
+              </section>
+            )}
+
+            {canManage && company.assinatura && (
               <section style={{ ...cardStyle, alignItems: "stretch", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", marginTop: 12 }}>
                 {Object.entries(metricLabels).map(([key, label]) => (
                   <PlanMetric
@@ -243,6 +283,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
               </section>
             )}
 
+            {canManage && (
             <section style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12, marginTop: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <div>
@@ -267,6 +308,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                 </div>
               )}
             </section>
+            )}
 
             {canManage && (
               <section style={{ marginTop: 20 }}>
@@ -345,14 +387,14 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                     </Field>
                     <Field label="Area de trabalho">
                       <select value={inviteForm.perfil} onChange={(event) => updateInviteForm("perfil", event.target.value)} style={inputStyle}>
-                        {Object.entries(profileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        {Object.entries(workerProfileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
                     </Field>
                     <Field label="Permissao">
                       <select value={inviteForm.papel} onChange={(event) => updateInviteForm("papel", event.target.value)} style={inputStyle}>
-                        <option value="membro">Membro</option>
-                        <option value="tecnico">Tecnico</option>
-                        <option value="gestor">Gestor</option>
+                        <option value="membro">Funcionario: ve e executa tarefas atribuidas</option>
+                        <option value="tecnico">Tecnico: permissao tecnica avancada</option>
+                        <option value="gestor">Gestor: acessa area administrativa</option>
                       </select>
                     </Field>
                   </div>
@@ -364,9 +406,14 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                     <div style={{ background: "rgba(23,168,189,0.10)", border: "1px solid rgba(23,168,189,0.18)", borderRadius: 14, padding: 12 }}>
                       <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, marginBottom: 8 }}>Link pronto</div>
                       <input readOnly value={lastInviteLink} style={{ ...inputStyle, width: "100%" }} />
-                      <button type="button" onClick={() => copyInviteLink(lastInviteLink)} style={{ ...ghostButton, marginTop: 8 }}>
-                        Copiar link
-                      </button>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                        <button type="button" onClick={() => copyInviteLink(lastInviteLink)} style={ghostButton}>
+                          Copiar link
+                        </button>
+                        <button type="button" onClick={() => shareInviteLink(lastInviteLink)} style={smallPrimaryButton}>
+                          Enviar WhatsApp
+                        </button>
+                      </div>
                     </div>
                   )}
                 </form>
@@ -388,9 +435,14 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                       {Number(invite.usado) ? (
                         <span style={roleBadge}>Usado</span>
                       ) : (
-                        <button type="button" onClick={() => copyInviteLink(invite.link)} style={ghostButton}>
-                          Copiar
-                        </button>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <button type="button" onClick={() => copyInviteLink(invite.link)} style={ghostButton}>
+                            Copiar
+                          </button>
+                          <button type="button" onClick={() => shareInviteLink(invite.link)} style={smallPrimaryButton}>
+                            WhatsApp
+                          </button>
+                        </div>
                       )}
                     </article>
                   ))}
@@ -414,7 +466,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal }) {
                     </Field>
                     <Field label="Area de trabalho">
                       <select value={form.perfil} onChange={(event) => updateForm("perfil", event.target.value)} style={inputStyle}>
-                        {Object.entries(profileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        {Object.entries(workerProfileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                       </select>
                     </Field>
                     <Field label="Permissao">

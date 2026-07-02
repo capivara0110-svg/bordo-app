@@ -2,7 +2,7 @@ const express = require("express");
 const { createHmac, timingSafeEqual } = require("crypto");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
-const { requireRoles } = require("../middleware.cjs");
+const { requireRoles, requirePlatformAdmin } = require("../middleware.cjs");
 const { PLANOS, getResumoPlano } = require("../planos.cjs");
 const { audit } = require("../audit.cjs");
 
@@ -319,6 +319,23 @@ router.get("/admin", auth, canManage, async (req, res) => {
             billing_provider, provider_customer_id, provider_subscription_id,
             current_period_end, inadimplente_em, criado_em
      FROM empresas
+     WHERE id = ?
+     ORDER BY criado_em DESC, id DESC`,
+  ).all(req.usuario.empresa_id);
+
+  const result = [];
+  for (const empresa of empresas) {
+    result.push({ ...empresa, assinatura: await getResumoPlano(empresa.id) });
+  }
+  return res.json(result);
+});
+
+router.get("/platform-admin", auth, requirePlatformAdmin, async (req, res) => {
+  const empresas = await db.prepare(
+    `SELECT id, nome, slug, plano, ativo, trial_termina_em, billing_status,
+            billing_provider, provider_customer_id, provider_subscription_id,
+            current_period_end, inadimplente_em, criado_em
+     FROM empresas
      ORDER BY criado_em DESC, id DESC`,
   ).all();
 
@@ -330,6 +347,9 @@ router.get("/admin", auth, canManage, async (req, res) => {
 });
 
 router.put("/admin/:empresaId", auth, canManage, async (req, res) => {
+  if (Number(req.params.empresaId) !== Number(req.usuario.empresa_id)) {
+    return res.status(403).json({ erro: "Voce so pode alterar a assinatura da sua empresa" });
+  }
   const current = await getEmpresa(req.params.empresaId);
   if (!current) return res.status(404).json({ erro: "Empresa nao encontrada" });
 
@@ -359,6 +379,39 @@ router.put("/admin/:empresaId", auth, canManage, async (req, res) => {
 
   const updated = await getEmpresa(current.id);
   await audit(req.usuario, "assinatura", current.id, "atualizar", `Assinatura de ${updated.nome} atualizada`, current, updated);
+  return res.json({ ...updated, assinatura: await getResumoPlano(updated.id) });
+});
+
+router.put("/platform-admin/:empresaId", auth, requirePlatformAdmin, async (req, res) => {
+  const current = await getEmpresa(req.params.empresaId);
+  if (!current) return res.status(404).json({ erro: "Empresa nao encontrada" });
+
+  const plano = PLANOS[req.body.plano] ? req.body.plano : current.plano;
+  const billingStatus = commercialStatuses.includes(req.body.billing_status)
+    ? req.body.billing_status
+    : current.billing_status || "trialing";
+  const ativo = Object.prototype.hasOwnProperty.call(req.body, "ativo")
+    ? Number(Boolean(req.body.ativo))
+    : Number(current.ativo);
+
+  await db.prepare(
+    `UPDATE empresas
+     SET plano = ?, ativo = ?, billing_status = ?, current_period_end = ?,
+         inadimplente_em = ?
+     WHERE id = ?`,
+  ).run(
+    plano,
+    ativo,
+    billingStatus,
+    clean(req.body.current_period_end || current.current_period_end || ""),
+    ["past_due", "unpaid", "blocked"].includes(billingStatus)
+      ? (current.inadimplente_em || new Date().toISOString())
+      : null,
+    current.id,
+  );
+
+  const updated = await getEmpresa(current.id);
+  await audit(req.usuario, "platform_assinatura", current.id, "atualizar", `Admin BORDO atualizou ${updated.nome}`, current, updated);
   return res.json({ ...updated, assinatura: await getResumoPlano(updated.id) });
 });
 

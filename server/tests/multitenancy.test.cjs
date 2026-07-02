@@ -10,6 +10,7 @@ const port = 32000 + Math.floor(Math.random() * 1000);
 const baseUrl = `http://127.0.0.1:${port}/api`;
 const dbPath = path.join(os.tmpdir(), `bordo-test-${process.pid}-${Date.now()}.db`);
 const uploadPath = path.join(os.tmpdir(), `bordo-uploads-${process.pid}-${Date.now()}`);
+const platformAdminEmail = `admin-bordo-${process.pid}@teste.local`;
 let server;
 
 async function request(pathname, options = {}, token) {
@@ -49,6 +50,7 @@ test.before(async () => {
       PG_URL: "",
       JWT_SECRET: "test-secret",
       BORDO_UPLOAD_DIR: uploadPath,
+      BORDO_PLATFORM_ADMIN_EMAILS: platformAdminEmail,
     },
     stdio: "ignore",
   });
@@ -81,7 +83,7 @@ test("isola dados entre empresas e aplica permissoes", async () => {
     body: JSON.stringify({
       nome: "Dono Um",
       nome_empresa: "Marina Um",
-      email: `dono1-${stamp}@teste.local`,
+      email: platformAdminEmail,
       senha: "senha-segura-1",
     }),
   });
@@ -99,11 +101,22 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   assert.equal(second.status, 201);
   assert.notEqual(first.body.user.empresa_id, second.body.user.empresa_id);
   assert.ok(first.body.user.empresa_trial_termina_em);
+  assert.equal(first.body.user.platform_admin, true);
+  assert.equal(second.body.user.platform_admin, false);
 
   const firstCompany = await request("/empresa", {}, first.body.token);
   assert.equal(firstCompany.status, 200);
   assert.equal(firstCompany.body.assinatura.plano, "trial");
   assert.equal(firstCompany.body.assinatura.limites.usuarios, 3);
+
+  const platformCompanies = await request("/assinaturas/platform-admin", {}, first.body.token);
+  assert.equal(platformCompanies.status, 200);
+  assert.ok(platformCompanies.body.length >= 2);
+  assert.ok(platformCompanies.body.some((company) => company.nome === "Marina Um"));
+  assert.ok(platformCompanies.body.some((company) => company.nome === "Marina Dois"));
+
+  const deniedPlatformCompanies = await request("/assinaturas/platform-admin", {}, second.body.token);
+  assert.equal(deniedPlatformCompanies.status, 403);
 
   const prestador = await request("/tripulacao", {
     method: "POST",
@@ -387,6 +400,17 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   assert.equal(memberOrders.status, 200);
   assert.equal(memberOrders.body.length, 1);
   assert.equal(memberOrders.body[0].codigo, memberOrder.body.codigo);
+
+  const deniedMemberDashboard = await request("/dashboard", {}, memberLogin.body.token);
+  const deniedMemberClients = await request("/clientes", {}, memberLogin.body.token);
+  const deniedMemberBoats = await request("/embarcacoes", {}, memberLogin.body.token);
+  const deniedMemberBercos = await request("/bercos", {}, memberLogin.body.token);
+  const deniedMemberBillingAdmin = await request("/assinaturas/admin", {}, memberLogin.body.token);
+  assert.equal(deniedMemberDashboard.status, 403);
+  assert.equal(deniedMemberClients.status, 403);
+  assert.equal(deniedMemberBoats.status, 403);
+  assert.equal(deniedMemberBercos.status, 403);
+  assert.equal(deniedMemberBillingAdmin.status, 403);
 
   const memberTask = await request(`/ordens/${memberOrder.body.id}/tarefa/${memberOrder.body.itens[0].id}`, {
     method: "PUT",

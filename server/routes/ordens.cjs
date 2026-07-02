@@ -9,7 +9,7 @@ const { preparePhotoPayload } = require("../photo-storage.cjs");
 const router = express.Router();
 const canPlanOrder = requireAccess({
   roles: ["proprietario", "gestor", "tecnico"],
-  profiles: ["gestor", "tecnico"],
+  profiles: [],
 });
 const allowedStatus = ["aguardando", "em_andamento", "concluida", "cancelada"];
 const allowedPriorities = ["baixa", "media", "normal", "alta", "urgente"];
@@ -125,7 +125,7 @@ const serviceTemplates = {
 };
 
 function hasFullOrderAccess(usuario) {
-  return ["proprietario", "gestor"].includes(usuario.papel) || usuario.perfil === "gestor";
+  return ["proprietario", "gestor"].includes(usuario.papel);
 }
 
 async function getUsuarioMembro(usuario) {

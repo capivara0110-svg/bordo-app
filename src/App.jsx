@@ -11,6 +11,7 @@ import TelasSuporte from "./pages/TelasSuporte.jsx";
 import MinhaEmpresa from "./pages/MinhaEmpresa.jsx";
 import Legal from "./pages/Legal.jsx";
 import AceitarConvite from "./pages/AceitarConvite.jsx";
+import AdminBordo from "./pages/AdminBordo.jsx";
 
 function buildProfile(user) {
   const perfilId = ["marinheiro", "marinharia", "tecnico", "gestor"].includes(user.perfil)
@@ -33,6 +34,7 @@ function buildProfile(user) {
       plan: user.empresa_plano,
     },
     accessRole: user.papel,
+    platformAdmin: Boolean(user.platform_admin),
   };
 }
 
@@ -91,6 +93,8 @@ export default function App() {
     setProfile(null);
     setScreen("landing");
   };
+
+  const canUseAdminApp = profile && ["proprietario", "gestor"].includes(profile.accessRole);
 
   if (loading) {
     return (
@@ -204,14 +208,15 @@ export default function App() {
         />
       )}
       {screen === "login" && <Login onLogin={handleLogin} onBack={() => navigate("landing")} />}
-      {screen === "home" && profile?.id === "gestor" && (
+      {screen === "home" && canUseAdminApp && (
         <GestorMarina
           profile={profile}
           onLogout={handleLogout}
           onCompany={() => navigate("empresa")}
+          onPlatformAdmin={() => navigate("admin-bordo")}
         />
       )}
-      {screen === "home" && profile && profile.id !== "gestor" && (
+      {screen === "home" && profile && !canUseAdminApp && (
         <NauticoPro profile={profile} onLogout={handleLogout} />
       )}
       {screen === "notificacoes" && (
@@ -225,7 +230,11 @@ export default function App() {
           profile={profile}
           onBack={() => navigate("home")}
           onLegal={(type) => navigate(type === "termos" ? "termos" : "privacidade")}
+          onPlatformAdmin={() => navigate("admin-bordo")}
         />
+      )}
+      {screen === "admin-bordo" && profile?.platformAdmin && (
+        <AdminBordo onBack={() => navigate("home")} />
       )}
       {screen === "privacidade" && (
         <Legal type="privacidade" onBack={() => navigate(profile ? "home" : "landing")} />
