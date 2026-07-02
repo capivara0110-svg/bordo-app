@@ -86,6 +86,8 @@ async function createSchema() {
     `CREATE TABLE IF NOT EXISTS empresas (
       id ${id}, nome TEXT NOT NULL, slug TEXT UNIQUE NOT NULL,
       plano TEXT NOT NULL DEFAULT 'trial', ativo INTEGER NOT NULL DEFAULT 1,
+      documento TEXT DEFAULT '', telefone TEXT DEFAULT '', email TEXT DEFAULT '',
+      endereco TEXT DEFAULT '', logo_url TEXT DEFAULT '',
       trial_termina_em TIMESTAMP,
       billing_status TEXT DEFAULT 'trialing', billing_provider TEXT DEFAULT '',
       provider_customer_id TEXT DEFAULT '', provider_subscription_id TEXT DEFAULT '',
@@ -217,6 +219,11 @@ async function migrateTenantColumns() {
   await addColumn("empresas", "provider_subscription_id TEXT DEFAULT ''");
   await addColumn("empresas", "current_period_end TIMESTAMP");
   await addColumn("empresas", "inadimplente_em TIMESTAMP");
+  await addColumn("empresas", "documento TEXT DEFAULT ''");
+  await addColumn("empresas", "telefone TEXT DEFAULT ''");
+  await addColumn("empresas", "email TEXT DEFAULT ''");
+  await addColumn("empresas", "endereco TEXT DEFAULT ''");
+  await addColumn("empresas", "logo_url TEXT DEFAULT ''");
   await addColumn("usuarios", "empresa_id INTEGER");
   await addColumn("usuarios", "papel TEXT NOT NULL DEFAULT 'membro'");
 

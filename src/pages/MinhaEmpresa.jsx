@@ -19,9 +19,20 @@ const billingStatusLabels = {
   blocked: "Bloqueada",
 };
 
+const emptyCompanyForm = {
+  nome: "",
+  documento: "",
+  telefone: "",
+  email: "",
+  endereco: "",
+  logo_url: "",
+};
+
 export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin }) {
   const [company, setCompany] = useState(null);
+  const [companyForm, setCompanyForm] = useState(emptyCompanyForm);
   const [loading, setLoading] = useState(true);
+  const [savingCompany, setSavingCompany] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [checkout, setCheckout] = useState(null);
@@ -34,6 +45,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
     try {
       const companyData = await api.empresa.dados();
       setCompany(companyData);
+      setCompanyForm(toCompanyForm(companyData));
     } catch (requestError) {
       setError(requestError.message || "Nao foi possivel carregar a empresa");
     } finally {
@@ -44,6 +56,29 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
   useEffect(() => {
     loadData();
   }, []);
+
+  const updateCompanyForm = (field, value) => {
+    setCompanyForm((current) => ({ ...current, [field]: value }));
+    setError("");
+    setMessage("");
+  };
+
+  const saveCompany = async (event) => {
+    event.preventDefault();
+    setSavingCompany(true);
+    setError("");
+    setMessage("");
+    try {
+      const updated = await api.empresa.atualizar(companyForm);
+      setCompany(updated);
+      setCompanyForm(toCompanyForm(updated));
+      setMessage("Dados da empresa atualizados.");
+    } catch (requestError) {
+      setError(requestError.message || "Nao foi possivel atualizar os dados da empresa");
+    } finally {
+      setSavingCompany(false);
+    }
+  };
 
   const createCheckout = async (plano) => {
     setError("");
@@ -104,6 +139,49 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                 </div>
               )}
             </section>
+
+            {canManage && (
+              <form onSubmit={saveCompany} style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12, marginTop: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                  <div>
+                    <div style={eyebrowStyle}>Cadastro da empresa</div>
+                    <h2 style={{ fontFamily: fonts.display, color: C.white, fontSize: 18, marginTop: 3 }}>
+                      Identidade no BORDO
+                    </h2>
+                  </div>
+                  {companyForm.logo_url && (
+                    <img
+                      src={companyForm.logo_url}
+                      alt={companyForm.nome || "Logo da empresa"}
+                      style={{ width: 52, height: 52, borderRadius: 12, objectFit: "cover", border: "1px solid rgba(255,255,255,0.12)" }}
+                    />
+                  )}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10 }}>
+                  <Field label="Nome da empresa">
+                    <input required value={companyForm.nome} onChange={(event) => updateCompanyForm("nome", event.target.value)} style={inputStyle} />
+                  </Field>
+                  <Field label="CNPJ ou documento">
+                    <input value={companyForm.documento} onChange={(event) => updateCompanyForm("documento", event.target.value)} style={inputStyle} />
+                  </Field>
+                  <Field label="Telefone">
+                    <input value={companyForm.telefone} onChange={(event) => updateCompanyForm("telefone", event.target.value)} style={inputStyle} />
+                  </Field>
+                  <Field label="E-mail comercial">
+                    <input type="email" value={companyForm.email} onChange={(event) => updateCompanyForm("email", event.target.value)} style={inputStyle} />
+                  </Field>
+                </div>
+                <Field label="Endereco">
+                  <input value={companyForm.endereco} onChange={(event) => updateCompanyForm("endereco", event.target.value)} style={inputStyle} />
+                </Field>
+                <Field label="Logo da empresa">
+                  <input value={companyForm.logo_url} onChange={(event) => updateCompanyForm("logo_url", event.target.value)} placeholder="https://..." style={inputStyle} />
+                </Field>
+                <button type="submit" disabled={savingCompany} style={smallPrimaryButton}>
+                  {savingCompany ? "Salvando..." : "Salvar dados da empresa"}
+                </button>
+              </form>
+            )}
 
             {profile.platformAdmin && (
               <section style={{ ...cardStyle, marginTop: 12, borderColor: "rgba(247,181,80,0.22)", background: "rgba(247,181,80,0.08)" }}>
@@ -172,6 +250,26 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
         )}
       </div>
     </main>
+  );
+}
+
+function toCompanyForm(company) {
+  return {
+    nome: company?.nome || "",
+    documento: company?.documento || "",
+    telefone: company?.telefone || "",
+    email: company?.email || "",
+    endereco: company?.endereco || "",
+    logo_url: company?.logo_url || "",
+  };
+}
+
+function Field({ label, children }) {
+  return (
+    <label style={{ display: "grid", gap: 6, color: "rgba(255,255,255,0.65)", fontSize: 11, fontWeight: 700 }}>
+      {label}
+      {children}
+    </label>
   );
 }
 

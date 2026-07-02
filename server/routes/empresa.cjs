@@ -76,8 +76,48 @@ async function ensureOperationalMember(empresaId, nome, cargo, avatar) {
 
 router.get("/", auth, async (req, res) => {
   const empresa = await db.prepare(
-    "SELECT id, nome, slug, plano, ativo, trial_termina_em, criado_em FROM empresas WHERE id = ?",
+    `SELECT id, nome, slug, plano, ativo, documento, telefone, email, endereco,
+            logo_url, trial_termina_em, criado_em
+     FROM empresas
+     WHERE id = ?`,
   ).get(req.usuario.empresa_id);
+  return res.json({ ...empresa, assinatura: await getResumoPlano(req.usuario.empresa_id) });
+});
+
+router.put("/", auth, canManage, async (req, res) => {
+  const nome = clean(req.body.nome).slice(0, 120);
+  if (!nome) return res.status(400).json({ erro: "Nome da empresa obrigatorio" });
+
+  const fields = {
+    nome,
+    documento: clean(req.body.documento).slice(0, 40),
+    telefone: clean(req.body.telefone).slice(0, 40),
+    email: clean(req.body.email).toLowerCase().slice(0, 160),
+    endereco: clean(req.body.endereco).slice(0, 220),
+    logo_url: clean(req.body.logo_url).slice(0, 500),
+  };
+
+  await db.prepare(
+    `UPDATE empresas
+     SET nome = ?, documento = ?, telefone = ?, email = ?, endereco = ?, logo_url = ?
+     WHERE id = ?`,
+  ).run(
+    fields.nome,
+    fields.documento,
+    fields.telefone,
+    fields.email,
+    fields.endereco,
+    fields.logo_url,
+    req.usuario.empresa_id,
+  );
+
+  const empresa = await db.prepare(
+    `SELECT id, nome, slug, plano, ativo, documento, telefone, email, endereco,
+            logo_url, trial_termina_em, criado_em
+     FROM empresas
+     WHERE id = ?`,
+  ).get(req.usuario.empresa_id);
+
   return res.json({ ...empresa, assinatura: await getResumoPlano(req.usuario.empresa_id) });
 });
 

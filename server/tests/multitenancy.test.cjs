@@ -107,12 +107,31 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   const firstCompany = await request("/empresa", {}, first.body.token);
   assert.equal(firstCompany.status, 200);
   assert.equal(firstCompany.body.assinatura.plano, "trial");
+
+  const updatedCompany = await request("/empresa", {
+    method: "PUT",
+    body: JSON.stringify({
+      nome: "Marina Um Atualizada",
+      documento: "12.345.678/0001-90",
+      telefone: "(11) 99999-0000",
+      email: "contato@marinaum.local",
+      endereco: "Pier 1",
+      logo_url: "https://example.com/logo.png",
+    }),
+  }, first.body.token);
+  assert.equal(updatedCompany.status, 200);
+  assert.equal(updatedCompany.body.nome, "Marina Um Atualizada");
+  assert.equal(updatedCompany.body.documento, "12.345.678/0001-90");
+
+  const secondCompanyUnchanged = await request("/empresa", {}, second.body.token);
+  assert.equal(secondCompanyUnchanged.status, 200);
+  assert.equal(secondCompanyUnchanged.body.nome, "Marina Dois");
   assert.equal(firstCompany.body.assinatura.limites.usuarios, 3);
 
   const platformCompanies = await request("/assinaturas/platform-admin", {}, first.body.token);
   assert.equal(platformCompanies.status, 200);
   assert.ok(platformCompanies.body.length >= 2);
-  assert.ok(platformCompanies.body.some((company) => company.nome === "Marina Um"));
+  assert.ok(platformCompanies.body.some((company) => company.nome === "Marina Um Atualizada"));
   assert.ok(platformCompanies.body.some((company) => company.nome === "Marina Dois"));
 
   const deniedPlatformCompanies = await request("/assinaturas/platform-admin", {}, second.body.token);
@@ -344,7 +363,7 @@ test("isola dados entre empresas e aplica permissoes", async () => {
 
   const publicInvite = await request(`/empresa/convites/${memberInvite.body.token}/publico`);
   assert.equal(publicInvite.status, 200);
-  assert.equal(publicInvite.body.empresa_nome, first.body.user.empresa_nome);
+  assert.equal(publicInvite.body.empresa_nome, "Marina Um Atualizada");
 
   const acceptedInvite = await request(`/empresa/convites/${memberInvite.body.token}/aceitar`, {
     method: "POST",

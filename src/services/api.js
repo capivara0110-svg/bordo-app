@@ -102,6 +102,11 @@ export const api = {
 
   empresa: {
     dados: () => request("/empresa"),
+    atualizar: (dados) =>
+      request("/empresa", {
+        method: "PUT",
+        body: JSON.stringify(dados),
+      }),
     membros: () => request("/empresa/membros"),
     convites: () => request("/empresa/convites"),
     criarConvite: (dados) =>
