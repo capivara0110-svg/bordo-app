@@ -105,6 +105,13 @@ const workerProfileLabels = {
   tecnico: "Tecnico de manutencao",
 };
 
+const profileFromTeamFunction = (value = "") => {
+  const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (["mecanico", "eletrica", "tecnico", "manutencao"].some((term) => normalized.includes(term))) return "tecnico";
+  if (["limpeza", "marinharia", "fibra", "pintura", "polimento"].some((term) => normalized.includes(term))) return "marinharia";
+  return "marinheiro";
+};
+
 const photoCategories = [
   ["geral", "Geral"],
   ["antes", "Antes"],
@@ -912,8 +919,10 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   const saveTeamMember = async (event) => {
     event.preventDefault();
     setTeamMessage("");
+    setLastInviteLink("");
+    const isEditing = Boolean(editingTeamId);
     try {
-      const saved = editingTeamId
+      const saved = isEditing
         ? await api.tripulacao.editar(editingTeamId, teamForm)
         : await api.tripulacao.criar(teamForm);
       setEquipe((current) => {
@@ -923,7 +932,25 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
           : [...current, saved];
         return next.sort((a, b) => a.nome.localeCompare(b.nome));
       });
-      setTeamMessage(editingTeamId ? "Prestador atualizado com sucesso." : "Prestador cadastrado com sucesso.");
+      if (!isEditing) {
+        try {
+          const perfil = profileFromTeamFunction(saved.funcao || saved.cargo);
+          const convite = await api.empresa.criarConvite({
+            nome: saved.nome || teamForm.nome,
+            email: "",
+            cargo: saved.cargo || saved.funcao || teamForm.cargo || teamForm.funcao,
+            perfil,
+            papel: "membro",
+          });
+          setLastInviteLink(convite.link);
+          setShowTeamInvite(false);
+          setTeamMessage("Prestador cadastrado e link de acesso gerado com sucesso.");
+        } catch (inviteErr) {
+          setTeamMessage(inviteErr.message || "Prestador cadastrado, mas nao foi possivel gerar o link de acesso agora.");
+        }
+      } else {
+        setTeamMessage("Prestador atualizado com sucesso.");
+      }
       clearTeamForm();
     } catch (err) {
       setTeamMessage(err.message || "Nao foi possivel salvar o prestador");
@@ -1372,17 +1399,18 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                 <button type="submit" disabled={savingInvite} style={primarySmallButton}>
                   {savingInvite ? "Gerando..." : "Gerar link"}
                 </button>
-                {lastInviteLink && (
-                  <div style={{ background: "rgba(23,168,189,0.10)", border: "1px solid rgba(23,168,189,0.18)", borderRadius: 14, padding: 12 }}>
-                    <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, marginBottom: 8 }}>Link pronto</div>
-                    <input readOnly value={lastInviteLink} style={{ ...inputStyle, width: "100%" }} />
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-                      <button type="button" onClick={() => copyInviteLink(lastInviteLink)} style={ghostButton}>Copiar link</button>
-                      <button type="button" onClick={() => shareInviteLink(lastInviteLink)} style={primarySmallButton}>Enviar WhatsApp</button>
-                    </div>
-                  </div>
-                )}
               </form>
+            )}
+
+            {lastInviteLink && (
+              <div style={{ background: "rgba(23,168,189,0.10)", border: "1px solid rgba(23,168,189,0.18)", borderRadius: 14, padding: 12, marginBottom: 16 }}>
+                <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, marginBottom: 8 }}>Link de acesso do funcionario</div>
+                <input readOnly value={lastInviteLink} style={{ ...inputStyle, width: "100%" }} />
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+                  <button type="button" onClick={() => copyInviteLink(lastInviteLink)} style={ghostButton}>Copiar link</button>
+                  <button type="button" onClick={() => shareInviteLink(lastInviteLink)} style={primarySmallButton}>Enviar WhatsApp</button>
+                </div>
+              </div>
             )}
 
             <form data-team-form onSubmit={saveTeamMember} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: editingTeamId ? "rgba(247,181,80,0.35)" : panelStyle.borderColor }}>
