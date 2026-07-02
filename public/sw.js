@@ -1,4 +1,4 @@
-const CACHE_NAME = "bordo-shell-v2";
+const CACHE_NAME = "bordo-shell-v3";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/anchor.svg"];
 
 self.addEventListener("install", (event) => {

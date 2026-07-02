@@ -70,7 +70,6 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [checkout, setCheckout] = useState(null);
-  const [subscriptions, setSubscriptions] = useState([]);
 
   const canManage = ["proprietario", "gestor"].includes(profile?.accessRole);
 
@@ -81,14 +80,12 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
       const companyData = await api.empresa.dados();
       setCompany(companyData);
       if (canManage) {
-        const [membersData, invitesData, subscriptionData] = await Promise.all([
+        const [membersData, invitesData] = await Promise.all([
           api.empresa.membros(),
           api.empresa.convites(),
-          api.assinaturas.admin(),
         ]);
         setMembers(membersData);
         setInvites(invitesData);
-        setSubscriptions(subscriptionData);
       }
     } catch (requestError) {
       setError(requestError.message || "Nao foi possivel carregar a empresa");
@@ -196,19 +193,6 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
     }
   };
 
-  const updateSubscription = async (empresaId, dados) => {
-    setError("");
-    setMessage("");
-    try {
-      const updated = await api.assinaturas.atualizarAdmin(empresaId, dados);
-      setSubscriptions((current) => current.map((item) => item.id === empresaId ? updated : item));
-      if (company?.id === empresaId) setCompany((current) => ({ ...current, ...updated }));
-      setMessage("Assinatura atualizada sem perda de dados.");
-    } catch (requestError) {
-      setError(requestError.message || "Nao foi possivel atualizar assinatura");
-    }
-  };
-
   return (
     <main className="bordo-app-screen bordo-no-sidebar" style={{ minHeight: "100vh", background: C.ocean, maxWidth: 720, margin: "0 auto", paddingBottom: 32 }}>
       <Header title="Minha Empresa" sub="Equipe, plano e permissoes" onBack={onBack} color={C.green} />
@@ -308,30 +292,6 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                 </div>
               )}
             </section>
-            )}
-
-            {canManage && (
-              <section style={{ marginTop: 20 }}>
-                <div style={eyebrowStyle}>Painel interno</div>
-                <h2 style={{ fontFamily: fonts.display, color: C.white, fontSize: 19, marginTop: 3, marginBottom: 12 }}>
-                  Assinaturas
-                </h2>
-                {subscriptions.map((subscription) => (
-                  <article key={subscription.id} style={{ ...cardStyle, marginBottom: 10 }}>
-                    <div>
-                      <div style={{ color: C.white, fontSize: 14, fontWeight: 800 }}>{subscription.nome}</div>
-                      <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, marginTop: 3 }}>
-                        {subscription.slug} - {subscription.plano} - {billingStatusLabels[subscription.billing_status] || subscription.billing_status}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                      <button type="button" onClick={() => updateSubscription(subscription.id, { plano: "profissional", billing_status: "active", ativo: 1 })} style={ghostButton}>Ativar</button>
-                      <button type="button" onClick={() => updateSubscription(subscription.id, { billing_status: "past_due", ativo: 1 })} style={ghostButton}>Inadimplente</button>
-                      <button type="button" onClick={() => updateSubscription(subscription.id, { billing_status: "blocked", ativo: 1 })} style={ghostButton}>Bloquear</button>
-                    </div>
-                  </article>
-                ))}
-              </section>
             )}
 
             <section style={{ ...cardStyle, marginTop: 20 }}>
