@@ -11,7 +11,7 @@ const canManage = requireRoles("proprietario", "gestor");
 const commercialStatuses = ["trialing", "pending", "active", "past_due", "unpaid", "canceled", "blocked"];
 const planPrices = {
   profissional: { amount: 49.9, label: "BORDO. Profissional" },
-  empresa: { amount: 149.9, label: "BORDO. Empresa" },
+  empresa: { amount: 149.9, label: "BORDO. Empresa/equipe" },
 };
 
 function clean(value) {

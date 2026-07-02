@@ -3,35 +3,6 @@ import Header from "../components/Header.jsx";
 import { api } from "../services/api.js";
 import { C, fonts } from "../styles/theme.js";
 
-const emptyMember = {
-  nome: "",
-  email: "",
-  senha: "",
-  cargo: "",
-  perfil: "marinheiro",
-  papel: "membro",
-};
-
-const roleLabels = {
-  proprietario: "Proprietario",
-  gestor: "Gestor",
-  tecnico: "Tecnico",
-  membro: "Membro",
-};
-
-const profileLabels = {
-  gestor: "Gestao",
-  tecnico: "Manutencao",
-  marinharia: "Marinharia",
-  marinheiro: "Tripulacao",
-};
-
-const workerProfileLabels = {
-  marinheiro: "Marinheiro / tripulacao",
-  marinharia: "Marinharia / limpeza",
-  tecnico: "Tecnico de manutencao",
-};
-
 const metricLabels = {
   usuarios: "Usuarios",
   ordensMes: "OS no mes",
@@ -50,11 +21,7 @@ const billingStatusLabels = {
 
 export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin }) {
   const [company, setCompany] = useState(null);
-  const [members, setMembers] = useState([]);
-  const [form, setForm] = useState(emptyMember);
-  const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [checkout, setCheckout] = useState(null);
@@ -67,10 +34,6 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
     try {
       const companyData = await api.empresa.dados();
       setCompany(companyData);
-      if (canManage) {
-        const membersData = await api.empresa.membros();
-        setMembers(membersData);
-      }
     } catch (requestError) {
       setError(requestError.message || "Nao foi possivel carregar a empresa");
     } finally {
@@ -82,51 +45,13 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
     loadData();
   }, []);
 
-  const updateForm = (field, value) => {
-    setForm((current) => ({ ...current, [field]: value }));
-    setError("");
-    setMessage("");
-  };
-
-  const createMember = async (event) => {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    setMessage("");
-    try {
-      await api.empresa.criarMembro(form);
-      setForm(emptyMember);
-      setShowForm(false);
-      setMessage("Colaborador criado com sucesso.");
-      setMembers(await api.empresa.membros());
-    } catch (requestError) {
-      setError(requestError.message || "Nao foi possivel criar o colaborador");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const changeRole = async (memberId, role) => {
-    setError("");
-    setMessage("");
-    try {
-      await api.empresa.alterarPapel(memberId, role);
-      setMembers((current) => current.map((member) => (
-        member.id === memberId ? { ...member, papel: role } : member
-      )));
-      setMessage("Permissao atualizada.");
-    } catch (requestError) {
-      setError(requestError.message || "Nao foi possivel alterar a permissao");
-    }
-  };
-
   const createCheckout = async (plano) => {
     setError("");
     setMessage("");
     try {
       const data = await api.assinaturas.checkout({ plano, provider: "mercadopago" });
       setCheckout(data);
-      setMessage("Checkout Mercado Pago criado com seguranca para o BORDO.");
+      setMessage("Link de assinatura Mercado Pago criado com seguranca para o BORDO.");
     } catch (requestError) {
       setError(requestError.message || "Nao foi possivel criar checkout");
     }
@@ -134,7 +59,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
 
   return (
     <main className="bordo-app-screen bordo-no-sidebar" style={{ minHeight: "100vh", background: C.ocean, maxWidth: 720, margin: "0 auto", paddingBottom: 32 }}>
-      <Header title="Minha Empresa" sub="Equipe, plano e permissoes" onBack={onBack} color={C.green} />
+      <Header title="Minha Empresa" sub="Dados, plano e cobranca do BORDO" onBack={onBack} color={C.green} />
 
       <div className="bordo-page-body" style={{ padding: "8px 16px 24px" }}>
         {loading && <StateMessage>Carregando empresa...</StateMessage>}
@@ -212,20 +137,20 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                 <div>
                   <div style={eyebrowStyle}>Comercial</div>
                   <h2 style={{ fontFamily: fonts.display, color: C.white, fontSize: 18, marginTop: 3 }}>
-                    Assinatura e cobranca
+                    Assinatura do BORDO
                   </h2>
                   <div style={{ color: "rgba(255,255,255,0.45)", fontSize: 12, marginTop: 4 }}>
-                    Status: {billingStatusLabels[company.assinatura?.billing_status] || company.assinatura?.billing_status || "Teste"}
+                    Cobranca da plataforma: {billingStatusLabels[company.assinatura?.billing_status] || company.assinatura?.billing_status || "Teste"}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" onClick={() => createCheckout("profissional")} style={smallPrimaryButton}>Checkout Pro</button>
-                  <button type="button" onClick={() => createCheckout("empresa")} style={ghostButton}>Checkout Empresa</button>
+                  <button type="button" onClick={() => createCheckout("profissional")} style={smallPrimaryButton}>Assinar Pro</button>
+                  <button type="button" onClick={() => createCheckout("empresa")} style={ghostButton}>Assinar Empresa/equipe</button>
                 </div>
               </div>
               {checkout && (
                 <div style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12 }}>
-                  <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>Link de checkout preparado</div>
+                  <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>Link de assinatura preparado</div>
                   <input readOnly value={checkout.checkout_url} style={{ ...inputStyle, width: "100%", marginTop: 8 }} />
                   <button type="button" onClick={() => { window.location.href = checkout.checkout_url; }} style={{ ...smallPrimaryButton, marginTop: 8 }}>Abrir Mercado Pago</button>
                 </div>
@@ -243,109 +168,10 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                 <button type="button" onClick={() => onLegal?.("termos")} style={ghostButton}>Termos</button>
               </div>
             </section>
-
-            <section style={{ marginTop: 20 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "end", marginBottom: 12 }}>
-                <div>
-                  <div style={eyebrowStyle}>Acessos</div>
-                  <h2 style={{ fontFamily: fonts.display, color: C.white, fontSize: 19, marginTop: 3 }}>
-                    {canManage ? `${members.length} colaboradores` : "Sua permissao"}
-                  </h2>
-                </div>
-                {canManage && (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                    <button type="button" onClick={() => setShowForm((value) => !value)} style={ghostButton}>
-                      {showForm ? "Cancelar" : "Criar direto"}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {showForm && (
-                <form onSubmit={createMember} style={{ ...cardStyle, display: "grid", gap: 12, marginBottom: 14 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-                    <Field label="Nome">
-                      <input value={form.nome} onChange={(event) => updateForm("nome", event.target.value)} required style={inputStyle} />
-                    </Field>
-                    <Field label="E-mail">
-                      <input type="email" value={form.email} onChange={(event) => updateForm("email", event.target.value)} required style={inputStyle} />
-                    </Field>
-                    <Field label="Senha temporaria">
-                      <input type="password" minLength={8} value={form.senha} onChange={(event) => updateForm("senha", event.target.value)} required style={inputStyle} />
-                    </Field>
-                    <Field label="Cargo">
-                      <input value={form.cargo} onChange={(event) => updateForm("cargo", event.target.value)} style={inputStyle} />
-                    </Field>
-                    <Field label="Area de trabalho">
-                      <select value={form.perfil} onChange={(event) => updateForm("perfil", event.target.value)} style={inputStyle}>
-                        {Object.entries(workerProfileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                      </select>
-                    </Field>
-                    <Field label="Permissao">
-                      <select value={form.papel} onChange={(event) => updateForm("papel", event.target.value)} style={inputStyle}>
-                        <option value="membro">Membro</option>
-                        <option value="tecnico">Tecnico</option>
-                        <option value="gestor">Gestor</option>
-                      </select>
-                    </Field>
-                  </div>
-                  <button type="submit" disabled={saving} style={smallPrimaryButton}>
-                    {saving ? "Criando..." : "Criar acesso"}
-                  </button>
-                </form>
-              )}
-
-              {canManage ? members.map((member) => (
-                <article key={member.id} style={{ ...cardStyle, marginBottom: 10 }}>
-                  <div style={{ display: "flex", gap: 12, alignItems: "center", minWidth: 0 }}>
-                    <div style={avatarStyle}>{member.avatar || member.nome.slice(0, 2).toUpperCase()}</div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ color: C.white, fontSize: 14, fontWeight: 700 }}>{member.nome}</div>
-                      <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {member.email} - {member.cargo || profileLabels[member.perfil]}
-                      </div>
-                    </div>
-                  </div>
-                  {member.papel === "proprietario" || member.id === profile.userId ? (
-                    <span style={roleBadge}>{roleLabels[member.papel]}</span>
-                  ) : (
-                    <select
-                      aria-label={`Permissao de ${member.nome}`}
-                      value={member.papel}
-                      onChange={(event) => changeRole(member.id, event.target.value)}
-                      style={{ ...inputStyle, width: "auto", minWidth: 110 }}
-                    >
-                      <option value="membro">Membro</option>
-                      <option value="tecnico">Tecnico</option>
-                      <option value="gestor">Gestor</option>
-                    </select>
-                  )}
-                </article>
-              )) : (
-                <section style={cardStyle}>
-                  <div style={avatarStyle}>{profile.user?.name?.slice(0, 2).toUpperCase()}</div>
-                  <div>
-                    <div style={{ color: C.white, fontWeight: 700 }}>{profile.user?.name}</div>
-                    <div style={{ color: "rgba(255,255,255,0.45)", fontSize: 12 }}>
-                      {roleLabels[profile.accessRole] || profile.accessRole}
-                    </div>
-                  </div>
-                </section>
-              )}
-            </section>
           </>
         )}
       </div>
     </main>
-  );
-}
-
-function Field({ label, children }) {
-  return (
-    <label style={{ display: "grid", gap: 6, color: "rgba(255,255,255,0.65)", fontSize: 11, fontWeight: 700 }}>
-      {label}
-      {children}
-    </label>
   );
 }
 
@@ -448,26 +274,4 @@ const ghostButton = {
   padding: "10px 14px",
   fontWeight: 700,
   cursor: "pointer",
-};
-
-const avatarStyle = {
-  width: 40,
-  height: 40,
-  borderRadius: 12,
-  background: "rgba(23,168,189,0.18)",
-  color: C.aqua,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontWeight: 800,
-  flexShrink: 0,
-};
-
-const roleBadge = {
-  color: C.aqua,
-  background: "rgba(23,168,189,0.14)",
-  borderRadius: 999,
-  padding: "6px 9px",
-  fontSize: 10,
-  fontWeight: 800,
 };

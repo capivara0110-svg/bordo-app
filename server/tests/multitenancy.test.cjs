@@ -329,17 +329,33 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   assert.equal(statusUpdated.body.status, "concluida");
 
   const memberEmail = `membro-${stamp}@teste.local`;
-  const member = await request("/empresa/membros", {
+  const memberInvite = await request("/empresa/convites", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Membro Um",
+      email: memberEmail,
+      cargo: "Marinheiro",
+      perfil: "marinheiro",
+      papel: "membro",
+    }),
+  }, first.body.token);
+  assert.equal(memberInvite.status, 201);
+  assert.ok(memberInvite.body.link.includes(`/convite/${memberInvite.body.token}`));
+
+  const publicInvite = await request(`/empresa/convites/${memberInvite.body.token}/publico`);
+  assert.equal(publicInvite.status, 200);
+  assert.equal(publicInvite.body.empresa_nome, first.body.user.empresa_nome);
+
+  const acceptedInvite = await request(`/empresa/convites/${memberInvite.body.token}/aceitar`, {
     method: "POST",
     body: JSON.stringify({
       nome: "Membro Um",
       email: memberEmail,
       senha: "senha-membro-1",
-      perfil: "marinheiro",
-      papel: "membro",
     }),
-  }, first.body.token);
-  assert.equal(member.status, 201);
+  });
+  assert.equal(acceptedInvite.status, 201);
+  assert.equal(acceptedInvite.body.user.papel, "membro");
 
   const teamAfterMember = await request("/tripulacao", {}, first.body.token);
   const memberTeam = teamAfterMember.body.find((item) => item.nome === "Membro Um");

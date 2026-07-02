@@ -14,10 +14,10 @@ const statusLabels = {
 };
 
 const planLabels = {
-  trial: "Teste",
-  gratuito: "Gratuito",
+  trial: "Gratuito/teste",
+  gratis: "Gratuito",
   profissional: "Profissional",
-  empresa: "Empresa",
+  empresa: "Empresa/equipe",
 };
 
 export default function AdminBordo({ onBack }) {
@@ -73,7 +73,7 @@ export default function AdminBordo({ onBack }) {
         <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, marginBottom: 16 }}>
           <Metric label="Empresas" value={companies.length} color={C.aqua} />
           <Metric label="Ativas" value={totals.active} color={C.green} />
-          <Metric label="Teste" value={totals.trial} color={C.gold} />
+          <Metric label="Teste gratuito" value={totals.trial} color={C.gold} />
           <Metric label="Risco" value={totals.blocked} color="#ffaaa2" />
         </section>
 
@@ -107,7 +107,7 @@ export default function AdminBordo({ onBack }) {
                   Ativar Pro
                 </button>
                 <button type="button" onClick={() => updateCompany(company.id, { plano: "empresa", billing_status: "active", ativo: 1 })} style={ghostButton}>
-                  Ativar Empresa
+                  Ativar Empresa/equipe
                 </button>
                 <button type="button" onClick={() => updateCompany(company.id, { billing_status: "past_due", ativo: 1 })} style={ghostButton}>
                   Inadimplente

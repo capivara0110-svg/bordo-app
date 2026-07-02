@@ -2,7 +2,7 @@ const db = require("./database.cjs");
 
 const PLANOS = {
   trial: {
-    nome: "Teste",
+    nome: "Gratuito/teste",
     diasTeste: 14,
     usuarios: 3,
     ordensMes: 20,
@@ -23,7 +23,7 @@ const PLANOS = {
     diarioMes: null,
   },
   empresa: {
-    nome: "Empresa",
+    nome: "Empresa/equipe",
     diasTeste: null,
     usuarios: 10,
     ordensMes: null,

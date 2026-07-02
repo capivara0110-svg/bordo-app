@@ -225,13 +225,16 @@ export default function App() {
       {screen === "suporte" && (
         <TelasSuporte onBack={() => navigate("landing")} />
       )}
-      {screen === "empresa" && profile && (
+      {screen === "empresa" && profile && canUseAdminApp && (
         <MinhaEmpresa
           profile={profile}
           onBack={() => navigate("home")}
           onLegal={(type) => navigate(type === "termos" ? "termos" : "privacidade")}
           onPlatformAdmin={() => navigate("admin-bordo")}
         />
+      )}
+      {screen === "empresa" && profile && !canUseAdminApp && (
+        <NauticoPro profile={profile} onLogout={handleLogout} />
       )}
       {screen === "admin-bordo" && profile?.platformAdmin && (
         <AdminBordo onBack={() => navigate("home")} />
