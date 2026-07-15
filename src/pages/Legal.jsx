@@ -32,6 +32,8 @@ function Privacy() {
       <p>O cliente pode solicitar acesso, correcao, exportacao ou exclusao de dados, respeitando obrigacoes legais, fiscais, contratuais e registros de auditoria.</p>
       <h2 style={sectionTitle}>Fotos e documentos</h2>
       <p>Fotos podem conter dados pessoais ou informacoes sensiveis da operacao. O uso deve respeitar autorizacoes internas e finalidade do servico.</p>
+      <h2 style={sectionTitle}>Retencao</h2>
+      <p>OS, relatorios e historico operacional podem ser mantidos por ate 5 anos conforme plano e necessidade contratual. Fotos seguem a retencao do plano contratado: planos de entrada mantem fotos por periodo menor, e planos avancados podem manter fotos por ate 5 anos. A empresa pode solicitar exportacao ou exclusao, respeitando obrigacoes legais e registros de auditoria.</p>
       <h2 style={sectionTitle}>Seguranca</h2>
       <p>Contas devem usar senhas fortes. Acesso administrativo deve ser concedido apenas a pessoas autorizadas.</p>
     </section>
@@ -46,7 +48,9 @@ function Terms() {
       <h2 style={sectionTitle}>Responsabilidades</h2>
       <p>A empresa usuaria e responsavel pela veracidade dos dados, autorizacoes de imagem, informacoes de clientes e cumprimento de normas aplicaveis.</p>
       <h2 style={sectionTitle}>Assinatura</h2>
-      <p>O acesso pode ser limitado ou bloqueado em caso de inadimplencia, expiracao de teste, abuso ou violacao destes termos, sem exclusao automatica dos dados.</p>
+      <p>O acesso pode ser limitado ou bloqueado em caso de inadimplencia, expiracao de teste, abuso ou violacao destes termos, sem exclusao automatica imediata dos dados.</p>
+      <h2 style={sectionTitle}>Limites do plano</h2>
+      <p>Cada plano pode ter limites de usuarios, armazenamento de fotos, periodo de retencao, suporte e recursos. Uso acima do contratado pode exigir upgrade, storage extra ou reducao/arquivamento de fotos antigas.</p>
       <h2 style={sectionTitle}>Disponibilidade</h2>
       <p>Podem ocorrer manutencoes, instabilidades de provedores externos e mudancas no servico para seguranca ou melhoria operacional.</p>
       <h2 style={sectionTitle}>Cancelamento</h2>

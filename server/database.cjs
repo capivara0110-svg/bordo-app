@@ -142,6 +142,17 @@ async function createSchema() {
       relatorio_aceito INTEGER DEFAULT 0, relatorio_aceito_por TEXT DEFAULT '', relatorio_aceito_em TIMESTAMP,
       observacao TEXT DEFAULT '', criado_em TIMESTAMP DEFAULT ${now}
     )`,
+    `CREATE TABLE IF NOT EXISTS limpezas (
+      id ${id}, empresa_id INTEGER, codigo TEXT UNIQUE NOT NULL, embarcacao TEXT NOT NULL,
+      cliente TEXT DEFAULT '', cliente_id INTEGER, embarcacao_id INTEGER,
+      prioridade TEXT DEFAULT 'normal', status TEXT DEFAULT 'aguardando',
+      responsavel TEXT DEFAULT '', responsavel_id INTEGER, local TEXT DEFAULT '',
+      previsao TEXT DEFAULT '', observacao TEXT DEFAULT '', fotos INTEGER DEFAULT 0,
+      concluido_em TIMESTAMP, criado_em TIMESTAMP DEFAULT ${now}
+    )`,
+    `CREATE TABLE IF NOT EXISTS limpeza_itens (
+      id ${id}, limpeza_id INTEGER NOT NULL, item TEXT NOT NULL, done INTEGER DEFAULT 0
+    )`,
     `CREATE TABLE IF NOT EXISTS os_tarefas (
       id ${id}, os_id INTEGER NOT NULL, tarefa TEXT NOT NULL, done INTEGER DEFAULT 0
     )`,
@@ -235,6 +246,7 @@ async function migrateTenantColumns() {
     "clientes",
     "embarcacoes",
     "ordens_servico",
+    "limpezas",
     "os_auxiliares",
     "os_execucoes",
     "os_orcamentos",
@@ -291,6 +303,7 @@ async function migrateTenantColumns() {
     "clientes",
     "embarcacoes",
     "ordens_servico",
+    "limpezas",
     "os_auxiliares",
     "os_execucoes",
     "os_orcamentos",
@@ -306,6 +319,8 @@ async function migrateTenantColumns() {
   if (engine === "postgresql") {
     await execute("CREATE INDEX IF NOT EXISTS idx_usuarios_empresa ON usuarios (empresa_id)");
     await execute("CREATE INDEX IF NOT EXISTS idx_ordens_empresa ON ordens_servico (empresa_id)");
+    await execute("CREATE INDEX IF NOT EXISTS idx_limpezas_empresa ON limpezas (empresa_id)");
+    await execute("CREATE INDEX IF NOT EXISTS idx_limpezas_embarcacao ON limpezas (empresa_id, embarcacao_id)");
     await execute("CREATE INDEX IF NOT EXISTS idx_estoque_empresa ON estoque (empresa_id)");
     await execute("CREATE INDEX IF NOT EXISTS idx_tripulacao_empresa ON tripulacao (empresa_id)");
     await execute("CREATE INDEX IF NOT EXISTS idx_clientes_empresa ON clientes (empresa_id)");
@@ -367,6 +382,14 @@ async function migrateOrderLinkColumns() {
 
 async function migrateOrderLocationColumn() {
   await addColumn("ordens_servico", "local TEXT DEFAULT ''");
+}
+
+async function migrateCleaningColumns() {
+  await addColumn("limpezas", "concluido_em TIMESTAMP");
+  if (engine === "postgresql") {
+    await execute("CREATE INDEX IF NOT EXISTS idx_limpezas_empresa ON limpezas (empresa_id)");
+    await execute("CREATE INDEX IF NOT EXISTS idx_limpezas_embarcacao ON limpezas (empresa_id, embarcacao_id)");
+  }
 }
 
 async function migrateCollaboratorInvites() {
@@ -534,7 +557,16 @@ async function seed() {
     [1, "Motor e eletrica", "Porão/casa de maquinas sem agua, oleo solto ou cheiro forte", 0],
     [1, "Motor e eletrica", "Nivel de oleo, refrigeracao e vazamentos visiveis conferidos", 1],
     [1, "Limpeza e acabamento", "Produto correto separado para casco, conves, inox ou estofado", 0],
+    [1, "Limpeza externa", "Casco lavado e sem marcas aparentes de sal ou sujeira", 0],
+    [1, "Limpeza externa", "Conves limpo, seco e sem produto escorregadio", 0],
+    [1, "Limpeza interna", "Cabine aspirada e superficies limpas", 0],
+    [1, "Limpeza interna", "Banheiro limpo, seco e sem odor", 0],
+    [1, "Funcionalidades", "Luzes, bomba de porao e buzina testadas", 0],
+    [1, "Pronto para o patrao", "Cabos, defensas e passarela em ordem", 0],
+    [1, "Saida de barco", "Combustivel e agua conferidos para a saida", 0],
+    [1, "Saida de barco", "Documentos, chave e autorizacao conferidos", 0],
     [1, "Evidencias", "Foto antes do servico anexada quando fizer sentido", 0],
+    [1, "Evidencias", "Foto final da embarcacao pronta anexada", 0],
     [1, "Encerramento", "Ferramentas recolhidas e area limpa", 0],
   ];
   for (const values of checklist) {
@@ -576,6 +608,32 @@ async function seed() {
 
   await run("INSERT INTO os_tarefas (os_id,tarefa,done) VALUES (?,?,?)", [orderIds[0], "Lavar casco", 1]);
   await run("INSERT INTO os_tarefas (os_id,tarefa,done) VALUES (?,?,?)", [orderIds[0], "Limpar cabine", 0]);
+
+  const cleanings = [
+    ["LIM-2026-001", "Lancha Brisa Mar", "Pedro Albuquerque", "normal", "em_andamento", "Rafael Silva", "Pier 02", "13/06/2026", "Limpeza de rotina antes da chegada do patrao"],
+    ["LIM-2026-002", "Veleiro Nautilus", "Ana Rodrigues", "alta", "aguardando", "Rafael Silva", "Berco 04", "14/06/2026", "Deixar embarcacao pronta para saida"],
+  ];
+  const cleaningIds = [];
+  for (const values of cleanings) {
+    const result = await run(
+      `INSERT INTO limpezas
+       (empresa_id,codigo,embarcacao,cliente,prioridade,status,responsavel,local,previsao,observacao)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      [empresaId, ...values],
+    );
+    cleaningIds.push(result.lastInsertRowid);
+  }
+  const cleaningTasks = [
+    "Casco lavado e sem marcas aparentes de sal ou sujeira",
+    "Conves limpo, seco e sem produto escorregadio",
+    "Cabine aspirada e superficies limpas",
+    "Banheiro limpo, seco e sem odor",
+    "Cabos, defensas e passarela em ordem",
+    "Foto final da embarcacao pronta anexada",
+  ];
+  for (const item of cleaningTasks) {
+    await run("INSERT INTO limpeza_itens (limpeza_id,item,done) VALUES (?,?,?)", [cleaningIds[0], item, 0]);
+  }
 
   const berths = [
     ["01", "MV Esperanca", "Marina SP", "ocupado", "10/06", "16/06"],
@@ -748,15 +806,26 @@ async function initialize() {
       ["012_order_location"],
     );
   }
+  const cleaningMigration = await get(
+    "SELECT version FROM schema_migrations WHERE version = ?",
+    ["013_cleaning_history"],
+  );
+  if (!cleaningMigration) {
+    await migrateCleaningColumns();
+    await run(
+      "INSERT INTO schema_migrations (version) VALUES (?)",
+      ["013_cleaning_history"],
+    );
+  }
   const collaboratorInvitesMigration = await get(
     "SELECT version FROM schema_migrations WHERE version = ?",
-    ["013_collaborator_invites"],
+    ["014_collaborator_invites"],
   );
   if (!collaboratorInvitesMigration) {
     await migrateCollaboratorInvites();
     await run(
       "INSERT INTO schema_migrations (version) VALUES (?)",
-      ["013_collaborator_invites"],
+      ["014_collaborator_invites"],
     );
   }
   await seed();
