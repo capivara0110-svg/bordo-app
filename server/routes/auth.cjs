@@ -5,9 +5,9 @@ const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
 const { isPlatformAdmin } = require("../middleware.cjs");
 const { trialEndsAt } = require("../planos.cjs");
+const { JWT_SECRET } = require("../config.cjs");
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || "bordo-secret-key-2026";
 
 function createToken(user) {
   return jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: "7d" });

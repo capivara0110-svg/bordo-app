@@ -1,7 +1,6 @@
 const jwt = require("jsonwebtoken");
 const db = require("./database.cjs");
-
-const JWT_SECRET = process.env.JWT_SECRET || "bordo-secret-key-2026";
+const { JWT_SECRET } = require("./config.cjs");
 
 function isPlatformAdmin(user) {
   if (!user) return false;

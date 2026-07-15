@@ -108,6 +108,13 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   assert.equal(firstCompany.status, 200);
   assert.equal(firstCompany.body.assinatura.plano, "trial");
 
+  const monitoringSummary = await request("/monitoramento/resumo", {}, first.body.token);
+  assert.equal(monitoringSummary.status, 200);
+  assert.equal(monitoringSummary.body.status, "saudavel");
+  assert.equal(monitoringSummary.body.erros_24h, 0);
+  assert.equal(monitoringSummary.body.erros_7d, 0);
+  assert.equal(monitoringSummary.body.ultimo_erro, null);
+
   const updatedCompany = await request("/empresa", {
     method: "PUT",
     body: JSON.stringify({
