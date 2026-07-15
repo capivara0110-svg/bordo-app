@@ -347,6 +347,7 @@ export const api = {
 
   monitoramento: {
     erros: () => request("/monitoramento/erros"),
+    resumo: () => request("/monitoramento/resumo"),
   },
 
   // ─── BERÇOS ───────────────────────────────────────────

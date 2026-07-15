@@ -2,6 +2,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
+const { JWT_SECRET } = require("../config.cjs");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
 const { requireRoles } = require("../middleware.cjs");
@@ -9,7 +10,6 @@ const { getResumoPlano, requireLimite } = require("../planos.cjs");
 
 const router = express.Router();
 const canManage = requireRoles("proprietario", "gestor");
-const JWT_SECRET = process.env.JWT_SECRET || "bordo-secret-key-2026";
 const validRoles = ["gestor", "tecnico", "membro"];
 const validProfiles = ["gestor", "tecnico", "marinharia", "marinheiro"];
 
