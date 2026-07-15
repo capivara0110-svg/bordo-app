@@ -224,6 +224,7 @@ export const api = {
 
   embarcacoes: {
     listar: () => request("/embarcacoes"),
+    operacionais: () => request("/embarcacoes/operacionais"),
     alertas: () => request("/embarcacoes/alertas"),
     historico: (id) => request(`/embarcacoes/${id}/historico`),
     qrcode: (id) => request(`/embarcacoes/${id}/qrcode`),
@@ -305,6 +306,28 @@ export const api = {
       }),
     toggleTarefa: (id, tarefaId) =>
       request(`/ordens/${id}/tarefa/${tarefaId}`, { method: "PUT" }),
+  },
+
+  limpezas: {
+    listar: () => request("/limpezas"),
+    criar: (dados) =>
+      request("/limpezas", {
+        method: "POST",
+        body: JSON.stringify(dados),
+      }),
+    atualizarStatus: (id, status) =>
+      request(`/limpezas/${id}/status`, {
+        method: "PUT",
+        body: JSON.stringify({ status }),
+      }),
+    toggleItem: (id, itemId) =>
+      request(`/limpezas/${id}/item/${itemId}`, { method: "PUT" }),
+    fotos: (id) => request(`/limpezas/${id}/fotos`),
+    adicionarFoto: (id, dados) =>
+      request(`/limpezas/${id}/fotos`, {
+        method: "POST",
+        body: JSON.stringify(dados),
+      }),
   },
 
   // ─── NOTIFICAÇÕES ─────────────────────────────────────

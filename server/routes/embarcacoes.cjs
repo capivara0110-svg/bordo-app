@@ -3,12 +3,16 @@ const crypto = require("crypto");
 const QRCode = require("qrcode");
 const db = require("../database.cjs");
 const auth = require("../middleware.cjs");
-const { requireRoles } = require("../middleware.cjs");
+const { requireAccess, requireRoles } = require("../middleware.cjs");
 const { audit } = require("../audit.cjs");
 const { preparePhotoPayload } = require("../photo-storage.cjs");
 
 const router = express.Router();
 const canManage = requireRoles("proprietario", "gestor");
+const canViewOperational = requireAccess({
+  roles: ["proprietario", "gestor"],
+  profiles: ["marinharia", "marinheiro", "tecnico"],
+});
 const allowedPhotoCategories = ["geral", "antes", "durante", "depois", "documento"];
 
 function clean(value) {
@@ -68,6 +72,17 @@ router.get("/", auth, canManage, async (req, res) => {
   return res.json(embarcacoes);
 });
 
+router.get("/operacionais", auth, canViewOperational, async (req, res) => {
+  const embarcacoes = await db.prepare(
+    `SELECT e.*, c.nome AS cliente_nome
+     FROM embarcacoes e
+     LEFT JOIN clientes c ON c.id = e.cliente_id AND c.empresa_id = e.empresa_id
+     WHERE e.empresa_id = ?
+     ORDER BY e.nome`,
+  ).all(req.usuario.empresa_id);
+  return res.json(embarcacoes);
+});
+
 router.get("/alertas", auth, canManage, async (req, res) => {
   const embarcacoes = await db.prepare(
     `SELECT e.*, c.nome AS cliente_nome
@@ -112,7 +127,7 @@ router.get("/:id/qrcode", auth, canManage, async (req, res) => {
   return res.json({ token, url, svg });
 });
 
-router.get("/:id/historico", auth, canManage, async (req, res) => {
+router.get("/:id/historico", auth, canViewOperational, async (req, res) => {
   const embarcacao = await getEmbarcacao(req.params.id, req.usuario.empresa_id);
   if (!embarcacao) return res.status(404).json({ erro: "Embarcacao nao encontrada" });
 
@@ -122,7 +137,13 @@ router.get("/:id/historico", auth, canManage, async (req, res) => {
      ORDER BY criado_em DESC, id DESC`,
   ).all(req.params.id, req.usuario.empresa_id);
 
-  return res.json({ embarcacao, ordens });
+  const limpezas = await db.prepare(
+    `SELECT * FROM limpezas
+     WHERE embarcacao_id = ? AND empresa_id = ?
+     ORDER BY COALESCE(concluido_em, criado_em) DESC, id DESC`,
+  ).all(req.params.id, req.usuario.empresa_id);
+
+  return res.json({ embarcacao, ordens, limpezas });
 });
 
 router.get("/:id/fotos", auth, canManage, async (req, res) => {

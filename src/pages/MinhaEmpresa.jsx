@@ -36,6 +36,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [checkout, setCheckout] = useState(null);
+  const [view, setView] = useState("cadastro");
 
   const canManage = ["proprietario", "gestor"].includes(profile?.accessRole);
 
@@ -92,6 +93,23 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
     }
   };
 
+  const assinatura = company?.assinatura;
+  const usageEntries = assinatura ? Object.entries(metricLabels).map(([key, label]) => ({
+    key,
+    label,
+    used: assinatura.uso?.[key] || 0,
+    limit: assinatura.limites?.[key],
+  })) : [];
+  const usageRisk = usageEntries.filter((item) => (
+    item.limit !== null
+    && item.limit !== undefined
+    && item.used >= item.limit
+  )).length;
+  const companyComplete = Boolean(company?.nome && company?.documento && company?.telefone && company?.email);
+  const views = canManage
+    ? [["cadastro", "Cadastro"], ["uso", "Uso"], ["assinatura", "Assinatura"], ["legal", "Legal"]]
+    : [["cadastro", "Empresa"], ["legal", "Legal"]];
+
   return (
     <main className="bordo-app-screen bordo-no-sidebar" style={{ minHeight: "100vh", background: C.ocean, maxWidth: 720, margin: "0 auto", paddingBottom: 32 }}>
       <Header title="Minha Empresa" sub="Dados, plano e cobranca do BORDO" onBack={onBack} color={C.green} />
@@ -103,7 +121,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
 
         {!loading && company && (
           <>
-            <section style={cardStyle}>
+            <section style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12 }}>
               <div>
                 <div style={eyebrowStyle}>Organizacao</div>
                 <h1 style={{ fontFamily: fonts.display, color: C.white, fontSize: 22, marginTop: 3 }}>
@@ -138,10 +156,39 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                   </div>
                 </div>
               )}
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <Metric label="Plano" value={company.assinatura?.nome || company.plano || "-"} color={C.aqua} />
+                <Metric label="Status" value={billingStatusLabels[company.assinatura?.billing_status] || company.assinatura?.billing_status || "Teste"} color={company.assinatura?.ativo ? C.green : "#ffaaa2"} />
+                <Metric label="Cadastro" value={companyComplete ? "OK" : "Pendente"} color={companyComplete ? C.green : C.gold} />
+                <Metric label="Limites" value={usageRisk ? `${usageRisk} alerta(s)` : "OK"} color={usageRisk ? C.rust : C.green} />
+              </div>
+
+              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+                {views.map(([id, label]) => {
+                  const active = view === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setView(id)}
+                      style={{
+                        ...ghostButton,
+                        flex: "0 0 auto",
+                        borderColor: active ? C.aqua : "rgba(255,255,255,0.12)",
+                        background: active ? "rgba(35,210,226,0.16)" : ghostButton.background,
+                        color: active ? C.white : ghostButton.color,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </section>
 
-            {canManage && (
-              <form onSubmit={saveCompany} style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12, marginTop: 12 }}>
+            {canManage && view === "cadastro" && (
+              <form onSubmit={saveCompany} style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12, marginTop: 12, borderColor: companyComplete ? "rgba(255,255,255,0.07)" : "rgba(247,181,80,0.32)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                   <div>
                     <div style={eyebrowStyle}>Cadastro da empresa</div>
@@ -183,7 +230,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
               </form>
             )}
 
-            {profile.platformAdmin && (
+            {view === "cadastro" && profile.platformAdmin && (
               <section style={{ ...cardStyle, marginTop: 12, borderColor: "rgba(247,181,80,0.22)", background: "rgba(247,181,80,0.08)" }}>
                 <div>
                   <div style={{ ...eyebrowStyle, color: C.gold }}>Admin BORDO</div>
@@ -196,7 +243,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
               </section>
             )}
 
-            {canManage && company.assinatura && (
+            {canManage && view === "uso" && company.assinatura && (
               <section style={{ ...cardStyle, alignItems: "stretch", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", marginTop: 12 }}>
                 {Object.entries(metricLabels).map(([key, label]) => (
                   <PlanMetric
@@ -209,7 +256,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
               </section>
             )}
 
-            {canManage && (
+            {canManage && view === "assinatura" && (
             <section style={{ ...cardStyle, alignItems: "stretch", display: "grid", gap: 12, marginTop: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <div>
@@ -222,10 +269,20 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button type="button" onClick={() => createCheckout("profissional")} style={smallPrimaryButton}>Assinar Pro</button>
-                  <button type="button" onClick={() => createCheckout("empresa")} style={ghostButton}>Assinar Empresa/equipe</button>
+                  <button type="button" onClick={() => createCheckout("profissional")} style={smallPrimaryButton}>Profissional</button>
+                  <button type="button" onClick={() => createCheckout("marina_essencial")} style={ghostButton}>Marina Essencial</button>
+                  <button type="button" onClick={() => createCheckout("marina_pro")} style={ghostButton}>Marina Pro</button>
+                  <button type="button" onClick={() => createCheckout("empresa")} style={ghostButton}>Empresa</button>
                 </div>
               </div>
+              {company.assinatura?.limites && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+                  <Metric label="Storage fotos" value={formatStorage(company.assinatura.limites.storageFotosMb)} color={C.aqua} />
+                  <Metric label="Retencao fotos" value={formatMonths(company.assinatura.limites.fotosRetencaoMeses)} color={C.gold} />
+                  <Metric label="Retencao OS" value={`${company.assinatura.limites.osRetencaoAnos || 5} anos`} color={C.green} />
+                  <Metric label="Usuarios" value={formatLimit(company.assinatura.limites.usuarios)} color={C.aqua} />
+                </div>
+              )}
               {checkout && (
                 <div style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12 }}>
                   <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>Link de assinatura preparado</div>
@@ -236,7 +293,8 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
             </section>
             )}
 
-            <section style={{ ...cardStyle, marginTop: 20 }}>
+            {view === "legal" && (
+            <section style={{ ...cardStyle, marginTop: 12 }}>
               <div>
                 <div style={eyebrowStyle}>Legal</div>
                 <div style={{ color: C.white, fontWeight: 800, marginTop: 4 }}>Termos, privacidade e LGPD</div>
@@ -246,6 +304,7 @@ export default function MinhaEmpresa({ profile, onBack, onLegal, onPlatformAdmin
                 <button type="button" onClick={() => onLegal?.("termos")} style={ghostButton}>Termos</button>
               </div>
             </section>
+            )}
           </>
         )}
       </div>
@@ -262,6 +321,20 @@ function toCompanyForm(company) {
     endereco: company?.endereco || "",
     logo_url: company?.logo_url || "",
   };
+}
+
+function formatLimit(value) {
+  return value === null || value === undefined ? "Uso justo" : String(value);
+}
+
+function formatStorage(value) {
+  if (!value && value !== 0) return "Uso justo";
+  return value >= 1000 ? `${Math.round(value / 1000)} GB` : `${value} MB`;
+}
+
+function formatMonths(value) {
+  if (!value) return "-";
+  return value >= 12 ? `${Math.round(value / 12)} anos` : `${value} mes(es)`;
 }
 
 function Field({ label, children }) {
@@ -291,6 +364,15 @@ function Alert({ tone, children }) {
 
 function StateMessage({ children }) {
   return <div style={{ padding: 40, color: "rgba(255,255,255,0.4)", textAlign: "center" }}>{children}</div>;
+}
+
+function Metric({ label, value, color }) {
+  return (
+    <div style={{ background: "rgba(255,255,255,0.045)", borderRadius: 10, padding: 10, minWidth: 0 }}>
+      <div style={{ color, fontSize: 9, fontWeight: 900, letterSpacing: 1.1, textTransform: "uppercase" }}>{label}</div>
+      <div style={{ color: C.white, fontSize: 13, fontWeight: 900, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{value}</div>
+    </div>
+  );
 }
 
 function PlanMetric({ label, used, limit }) {

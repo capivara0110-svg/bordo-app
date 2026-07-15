@@ -11,15 +11,15 @@
 | Perfil | Emoji | Principal função |
 |--------|-------|-----------------|
 | **Marinheiro & Tripulante** | 🧑‍✈️ | Diário de bordo, check-list, documentos da tripulação, estoque |
-| **Equipe de Marinharia** | 🧹 | Ordens de serviço, fotos, relatório automático |
+| **Equipe de Marinharia** | 🧹 | Ordens de serviço, fotos, relatório de OS |
 | **Técnico de Manutenção** | 🔧 | OS com peças, horas trabalhadas, histórico |
 | **Gestor / Marina** | 👔 | Painel completo, berços, equipe, faturamento |
 
 ## ✨ Funcionalidades
 
-- 📋 **Diário de Bordo Digital** com assinatura
+- 📋 **Diário de Bordo Digital** com registro do responsável
 - ✅ **Check-list de Segurança** pré-zarpe
-- 🔧 **Ordens de Serviço** com fotos e relatório
+- 🔧 **Ordens de Serviço** com fotos e relatório de OS
 - 👥 **Controle de Tripulação** e documentos
 - 📦 **Gestão de Estoque** de bordo
 - ⚓ **Berços** da marina
@@ -48,22 +48,30 @@ npm run build
 
 ## 📸 Storage de fotos
 
-As fotos enviadas para OS e embarcações são compactadas no navegador e salvas pelo backend como arquivos em `/uploads`. O banco guarda apenas a URL, provider, chave e tamanho.
+As fotos enviadas para OS e embarcações são compactadas no navegador e salvas pelo backend. O banco guarda apenas a URL, provider, chave e tamanho.
+
+Em produção, o caminho recomendado é **Supabase Storage** com fallback local para desenvolvimento.
 
 Variáveis úteis:
 
 ```bash
-# Pasta persistente para fotos. Em produção, use um Railway Volume ou storage montado.
+# Supabase Storage em produção
+BORDO_STORAGE_PROVIDER=supabase
+SUPABASE_URL=https://PROJECT_REF.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=service-role-key
+SUPABASE_STORAGE_BUCKET=bordo-fotos
+
+# Fallback local/desenvolvimento
 BORDO_UPLOAD_DIR=/data/uploads
 
-# Opcional: URL pública externa, caso as fotos estejam em CDN/S3/Supabase.
+# Opcional: URL pública externa, caso as fotos estejam em CDN/S3.
 BORDO_UPLOAD_BASE_URL=https://cdn.exemplo.com/uploads
 
 # Limite do arquivo decodificado no servidor.
 BORDO_MAX_PHOTO_BYTES=900000
 ```
 
-Em Railway, configure um Volume persistente e aponte `BORDO_UPLOAD_DIR` para o caminho montado. Sem volume, os arquivos podem ser perdidos em redeploy.
+Veja o guia completo em [`docs/SUPABASE_SETUP.md`](docs/SUPABASE_SETUP.md).
 
 ## 📂 Estrutura
 
@@ -106,11 +114,11 @@ bordo-app/
 
 ## 🧭 Roadmap
 
-- [ ] Backend com autenticação real (Firebase ou Node.js)
-- [ ] Banco de dados (PostgreSQL / Firestore)
-- [ ] Upload de fotos (Cloudinary / S3)
-- [ ] PWA com suporte offline
-- [ ] Assinatura digital com biometria
+- [x] Backend Node.js com autenticação JWT
+- [x] Banco multiempresa com PostgreSQL/Supabase via `DATABASE_URL`
+- [x] Upload de fotos com Supabase Storage ou fallback local
+- [x] PWA com suporte offline
+- [ ] Aceite digital avancado
 - [ ] QR Code nas embarcações
 - [ ] Notificações push
 - [ ] Versão Mobile (React Native / Expo)

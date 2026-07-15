@@ -3,6 +3,7 @@ import { C, fonts } from "../styles/theme.js";
 import { api } from "../services/api.js";
 import StatusBadge from "../components/StatusBadge.jsx";
 import Header from "../components/Header.jsx";
+import AppNav from "../components/AppNav.jsx";
 import { compressImageFile } from "../utils/photos.js";
 
 const emptyOrder = {
@@ -143,8 +144,52 @@ function todayKey() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function daysBetween(start, end) {
+  if (!start || !end) return null;
+  const startDate = new Date(`${start}T00:00:00`);
+  const endDate = new Date(`${end}T00:00:00`);
+  return Math.round((endDate - startDate) / 86400000);
+}
+
 function money(value) {
   return Number(value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function isClosedOrder(os) {
+  return os.status === "concluida" || os.status === "cancelada";
+}
+
+function orderProgress(os) {
+  const tasks = os.itens || [];
+  const done = tasks.filter((item) => Number(item.done)).length;
+  return {
+    done,
+    total: tasks.length,
+    percent: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
+  };
+}
+
+function orderPriorityWeight(value) {
+  return { urgente: 0, alta: 1, normal: 2, media: 3, baixa: 4 }[value] ?? 3;
+}
+
+function sortOrdersForManager(items) {
+  const statusWeight = { em_andamento: 0, aguardando: 1, concluida: 8, cancelada: 9 };
+  return [...items].sort((a, b) => {
+    const aDue = dateKey(a.previsao) || "9999-99-99";
+    const bDue = dateKey(b.previsao) || "9999-99-99";
+    return [
+      statusWeight[a.status] ?? 5,
+      orderPriorityWeight(a.prioridade),
+      aDue,
+      a.codigo || "",
+    ].join("|").localeCompare([
+      statusWeight[b.status] ?? 5,
+      orderPriorityWeight(b.prioridade),
+      bDue,
+      b.codigo || "",
+    ].join("|"));
+  });
 }
 
 export default function GestorMarina({ profile, onLogout, onCompany, onPlatformAdmin }) {
@@ -153,6 +198,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   // Dados da API
   const [dashboard, setDashboard] = useState(null);
   const [ordens, setOrdens] = useState([]);
+  const [limpezas, setLimpezas] = useState([]);
   const [equipe, setEquipe] = useState([]);
   const [bercos, setBercos] = useState([]);
   const [clientes, setClientes] = useState([]);
@@ -185,13 +231,23 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   const [editingClientId, setEditingClientId] = useState(null);
   const [editingBoatId, setEditingBoatId] = useState(null);
   const [editingTeamId, setEditingTeamId] = useState(null);
+  const [showClientForm, setShowClientForm] = useState(false);
+  const [showBoatForm, setShowBoatForm] = useState(false);
   const [clientMessage, setClientMessage] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
   const [boatMessage, setBoatMessage] = useState("");
+  const [boatSearch, setBoatSearch] = useState("");
+  const [activeBoatCleaningId, setActiveBoatCleaningId] = useState(null);
+  const [boatCleaningDraft, setBoatCleaningDraft] = useState({});
   const [teamMessage, setTeamMessage] = useState("");
+  const [teamSearch, setTeamSearch] = useState("");
+  const [teamAvailability, setTeamAvailability] = useState("todos");
   const [lastInviteLink, setLastInviteLink] = useState("");
   const [savingInvite, setSavingInvite] = useState(false);
   const [showTeamInvite, setShowTeamInvite] = useState(false);
+  const [showTeamForm, setShowTeamForm] = useState(false);
   const [agendaResponsavel, setAgendaResponsavel] = useState("todos");
+  const [agendaSearch, setAgendaSearch] = useState("");
   const [clientHistory, setClientHistory] = useState(null);
   const [boatHistory, setBoatHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState("");
@@ -205,27 +261,49 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   const [reportAcceptName, setReportAcceptName] = useState("");
   const [notificationDraft, setNotificationDraft] = useState({ canal: "app", titulo: "", corpo: "", destinatario: "" });
   const [operationMessage, setOperationMessage] = useState("");
+  const [operationSearch, setOperationSearch] = useState("");
+  const [operationView, setOperationView] = useState("modelos");
+  const [berthSearch, setBerthSearch] = useState("");
+  const [berthStatus, setBerthStatus] = useState("todos");
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const tabs = [
     { id: "dashboard", icon: "📊", label: "Painel" },
-    { id: "clientes", icon: "🧾", label: "Clientes" },
+    { id: "limpeza", icon: "🧽", label: "Limpeza" },
+    { id: "ordens", icon: "🔧", label: "Serviços" },
     { id: "embarcacoes", icon: "🛥️", label: "Barcos" },
-    { id: "ordens", icon: "🔧", label: "OS" },
     { id: "agenda", icon: "📅", label: "Agenda" },
+    { id: "clientes", icon: "🧾", label: "Clientes" },
     { id: "equipe", icon: "👥", label: "Equipe" },
-    { id: "operacao", icon: "🧭", label: "Operação" },
+    { id: "operacao", icon: "🧭", label: "Controle" },
     { id: "bercos", icon: "⚓", label: "Berços" },
   ];
+
+  const managerName = profile.user?.name || profile.company?.name || "Gestor";
+  const responsibleOptions = [
+    { value: `gestor:${profile.userId || "atual"}`, label: `${managerName} - Gestor`, name: managerName, memberId: "" },
+    ...equipe.map((member) => ({
+      value: String(member.id),
+      label: `${member.nome} - ${member.funcao || member.cargo || "Equipe"}`,
+      name: member.nome || "",
+      memberId: member.id,
+    })),
+  ];
+  const selectedResponsibleValue = orderForm.responsavel_id
+    ? String(orderForm.responsavel_id)
+    : orderForm.responsavel === managerName
+      ? `gestor:${profile.userId || "atual"}`
+      : "";
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
       setError("");
       try {
-        const [dash, ord, trip, ber, cli, emb, agd, modelos, alertas, logs, erros, prod] = await Promise.all([
+        const [dash, ord, limp, trip, ber, cli, emb, agd, modelos, alertas, logs, erros, prod] = await Promise.all([
           api.dashboard.dados(),
           api.ordens.listar(),
+          api.limpezas.listar(),
           api.tripulacao.listar(),
           api.bercos.listar(),
           api.clientes.listar(),
@@ -239,6 +317,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
         ]);
         setDashboard(dash);
         setOrdens(ord);
+        setLimpezas(limp);
         setEquipe(trip);
         setBercos(ber);
         setClientes(cli);
@@ -274,7 +353,9 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     try {
       const fotos = tipo === "ordem"
         ? await api.ordens.fotos(item.id)
-        : await api.embarcacoes.fotos(item.id);
+        : tipo === "limpeza"
+          ? await api.limpezas.fotos(item.id)
+          : await api.embarcacoes.fotos(item.id);
       setPhotoPanel({ tipo, item, fotos });
     } catch (err) {
       setPhotoMessage(err.message || "Nao foi possivel carregar as fotos");
@@ -379,7 +460,9 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     try {
       const saved = photoPanel.tipo === "ordem"
         ? await api.ordens.adicionarFoto(photoPanel.item.id, photoForm)
-        : await api.embarcacoes.adicionarFoto(photoPanel.item.id, photoForm);
+        : photoPanel.tipo === "limpeza"
+          ? await api.limpezas.adicionarFoto(photoPanel.item.id, photoForm)
+          : await api.embarcacoes.adicionarFoto(photoPanel.item.id, photoForm);
       setPhotoPanel((current) => ({ ...current, fotos: [saved, ...current.fotos] }));
       setPhotoForm({ url: "", legenda: "", categoria: "geral" });
       setPhotoMessage("Foto salva com sucesso.");
@@ -387,11 +470,56 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
         setOrdens((current) => current.map((os) => (
           os.id === photoPanel.item.id ? { ...os, fotos: Number(os.fotos || 0) + 1 } : os
         )));
+      } else if (photoPanel.tipo === "limpeza") {
+        setLimpezas((current) => current.map((limpeza) => (
+          limpeza.id === photoPanel.item.id ? { ...limpeza, fotos: Number(limpeza.fotos || 0) + 1 } : limpeza
+        )));
       }
     } catch (err) {
       setPhotoMessage(err.message || "Nao foi possivel salvar a foto");
     } finally {
       setPhotoSaving(false);
+    }
+  };
+
+  const toggleLimpezaItem = async (limpezaId, itemId) => {
+    try {
+      const updated = await api.limpezas.toggleItem(limpezaId, itemId);
+      setLimpezas((current) => current.map((limpeza) => (
+        limpeza.id === limpezaId ? updated : limpeza
+      )));
+    } catch (err) {
+      setOperationMessage(err.message || "Nao foi possivel atualizar o checklist da limpeza.");
+    }
+  };
+
+  const updateLimpezaStatus = async (limpezaId, status) => {
+    try {
+      const updated = await api.limpezas.atualizarStatus(limpezaId, status);
+      setLimpezas((current) => current.map((limpeza) => (
+        limpeza.id === limpezaId ? updated : limpeza
+      )));
+      setOperationMessage(status === "concluida" ? "Limpeza marcada como pronta." : "Limpeza iniciada.");
+    } catch (err) {
+      setOperationMessage(err.message || "Nao foi possivel atualizar a limpeza.");
+    }
+  };
+
+  const criarLimpezaParaBarco = async (embarcacao) => {
+    const draft = boatCleaningDraft[embarcacao.id] || {};
+    setBoatMessage("");
+    try {
+      const created = await api.limpezas.criar({
+        embarcacao_id: embarcacao.id,
+        responsavel: managerName,
+        previsao: todayKey(),
+        observacao: draft.observacao || "",
+      });
+      setLimpezas((current) => [created, ...current]);
+      setBoatCleaningDraft((current) => ({ ...current, [embarcacao.id]: { observacao: "" } }));
+      setBoatMessage("Limpeza criada e vinculada ao barco.");
+    } catch (err) {
+      setBoatMessage(err.message || "Nao foi possivel criar a limpeza para este barco.");
     }
   };
 
@@ -410,17 +538,6 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     setOrderMessage("");
   };
 
-  const startManualServiceOrder = () => {
-    setOrderForm((current) => ({
-      ...current,
-      cliente_id: "",
-      embarcacao_id: "",
-      embarcacao: current.embarcacao || "Servico avulso",
-    }));
-    setOrderMessage("OS avulsa ativada. Voce pode preencher sem vincular barco cadastrado.");
-    setTimeout(() => document.querySelector("[data-order-boat-name]")?.focus(), 80);
-  };
-
   const selectOrderBoat = (id) => {
     const embarcacao = embarcacoes.find((item) => String(item.id) === String(id));
     const cliente = embarcacao?.cliente_id
@@ -429,19 +546,19 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     setOrderForm((current) => ({
       ...current,
       embarcacao_id: id,
-      embarcacao: embarcacao?.nome || current.embarcacao,
-      cliente_id: cliente?.id || current.cliente_id,
-      cliente: cliente?.nome || embarcacao?.cliente_nome || current.cliente,
+      embarcacao: embarcacao?.nome || "",
+      cliente_id: id ? (cliente?.id || embarcacao?.cliente_id || "") : "",
+      cliente: id ? (cliente?.nome || embarcacao?.cliente_nome || "") : "",
     }));
     setOrderMessage("");
   };
 
   const selectOrderResponsible = (id) => {
-    const member = equipe.find((item) => String(item.id) === String(id));
+    const option = responsibleOptions.find((item) => item.value === id);
     setOrderForm((current) => ({
       ...current,
-      responsavel_id: id,
-      responsavel: member?.nome || current.responsavel,
+      responsavel_id: option?.memberId || "",
+      responsavel: id ? (option?.name || current.responsavel) : "",
     }));
     setOrderMessage("");
   };
@@ -477,6 +594,66 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
     setShowOrderForm(true);
     setOrderMessage("");
     setTimeout(() => document.querySelector("[data-order-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  const startOrderForClient = (cliente) => {
+    setOrderForm({
+      ...emptyOrder,
+      cliente_id: cliente.id,
+      cliente: cliente.nome || "",
+    });
+    setEditingOrderId(null);
+    setShowOrderForm(true);
+    setOrderMessage("");
+    setTab("ordens");
+    setTimeout(() => document.querySelector("[data-order-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
+
+  const startOrderForBoat = (embarcacao) => {
+    const cliente = embarcacao.cliente_id
+      ? clientes.find((item) => String(item.id) === String(embarcacao.cliente_id))
+      : null;
+    setOrderForm({
+      ...emptyOrder,
+      cliente_id: cliente?.id || embarcacao.cliente_id || "",
+      cliente: cliente?.nome || embarcacao.cliente_nome || "",
+      embarcacao_id: embarcacao.id,
+      embarcacao: embarcacao.nome || "",
+      local: embarcacao.local || "",
+    });
+    setEditingOrderId(null);
+    setShowOrderForm(true);
+    setOrderMessage("");
+    setTab("ordens");
+    setTimeout(() => document.querySelector("[data-order-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
+
+  const startOrderForTeamMember = (member) => {
+    setOrderForm({
+      ...emptyOrder,
+      responsavel_id: member.id,
+      responsavel: member.nome || "",
+      observacao: `OS deixada para ${member.nome || "funcionario"} dar continuidade no local.`,
+    });
+    setEditingOrderId(null);
+    setShowOrderForm(true);
+    setOrderMessage(`OS preparada para ${member.nome || "funcionario"}. Complete barco, prazo e checklist.`);
+    setTab("ordens");
+    setTimeout(() => document.querySelector("[data-order-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  };
+
+  const startOrderFromModel = (modelo) => {
+    setOrderForm({
+      ...emptyOrder,
+      modelo: modelo.id,
+      tipo: modelo.tipo || emptyOrder.tipo,
+      tarefas: (modelo.tarefas || []).join("\n"),
+    });
+    setEditingOrderId(null);
+    setShowOrderForm(true);
+    setOrderMessage("");
+    setTab("ordens");
+    setTimeout(() => document.querySelector("[data-order-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
 
   const startEditOrder = (order) => {
@@ -707,12 +884,23 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
       observacao: cliente.observacao || "",
     });
     setEditingClientId(cliente.id);
+    setShowClientForm(true);
     setClientMessage("");
+    setTimeout(() => document.querySelector("[data-client-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const clearClientForm = () => {
     setClientForm(emptyClient);
     setEditingClientId(null);
+    setShowClientForm(false);
+  };
+
+  const openNewClientForm = () => {
+    setClientForm(emptyClient);
+    setEditingClientId(null);
+    setShowClientForm(true);
+    setClientMessage("");
+    setTimeout(() => document.querySelector("[data-client-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const saveClient = async (event) => {
@@ -767,12 +955,23 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
       observacao: embarcacao.observacao || "",
     });
     setEditingBoatId(embarcacao.id);
+    setShowBoatForm(true);
     setBoatMessage("");
+    setTimeout(() => document.querySelector("[data-boat-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const clearBoatForm = () => {
     setBoatForm(emptyBoat);
     setEditingBoatId(null);
+    setShowBoatForm(false);
+  };
+
+  const openNewBoatForm = () => {
+    setBoatForm(emptyBoat);
+    setEditingBoatId(null);
+    setShowBoatForm(true);
+    setBoatMessage("");
+    setTimeout(() => document.querySelector("[data-boat-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   const openQrPanel = async (embarcacao) => {
@@ -898,6 +1097,34 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
   const clearTeamForm = () => {
     setTeamForm(emptyTeamMember);
     setEditingTeamId(null);
+    setShowTeamForm(false);
+  };
+
+  const openNewTeamForm = () => {
+    setTeamForm(emptyTeamMember);
+    setEditingTeamId(null);
+    setShowTeamInvite(false);
+    setShowTeamForm(true);
+    setTimeout(() => document.querySelector("[data-team-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  const toggleTeamInvite = () => {
+    setShowTeamForm(false);
+    setShowTeamInvite((value) => !value);
+  };
+
+  const changeTab = (nextTab) => {
+    if (nextTab !== "clientes") {
+      setShowClientForm(false);
+    }
+    if (nextTab !== "embarcacoes") {
+      setShowBoatForm(false);
+    }
+    if (nextTab !== "equipe") {
+      setShowTeamForm(false);
+      setShowTeamInvite(false);
+    }
+    setTab(nextTab);
   };
 
   const editTeamMember = (member) => {
@@ -912,6 +1139,8 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
       observacao: member.observacao || "",
     });
     setEditingTeamId(member.id);
+    setShowTeamInvite(false);
+    setShowTeamForm(true);
     setTeamMessage("");
     setTimeout(() => document.querySelector("[data-team-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
@@ -983,6 +1212,42 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               ))}
             </div>
 
+            <section style={{ ...panelStyle, margin: "14px 0", display: "grid", gap: 12 }}>
+              <div>
+                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Menu principal</div>
+                <div style={{ color: C.white, fontFamily: fonts.display, fontSize: 18, fontWeight: 900, marginTop: 3 }}>O que voce quer abrir agora?</div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                {[
+                  { id: "limpeza", icon: "🧽", title: "Limpeza", desc: "Marinharia, checklist, fotos e historico por barco." },
+                  { id: "ordens", icon: "🔧", title: "Serviços", desc: "OS, orçamento, tarefas e relatorio." },
+                  { id: "embarcacoes", icon: "🛥️", title: "Barcos", desc: "Cadastro, documentos, fotos e historico." },
+                  { id: "agenda", icon: "📅", title: "Agenda", desc: "Prazos, atrasos e equipe do dia." },
+                  { id: "clientes", icon: "🧾", title: "Clientes", desc: "Base de clientes e historico." },
+                  { id: "equipe", icon: "👥", title: "Equipe", desc: "Funcionarios, convites e acessos." },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    style={{
+                      textAlign: "left",
+                      background: item.id === "limpeza" ? "rgba(35,210,226,0.12)" : "rgba(255,255,255,0.05)",
+                      border: `1px solid ${item.id === "limpeza" ? "rgba(35,210,226,0.28)" : "rgba(255,255,255,0.08)"}`,
+                      borderRadius: 14,
+                      padding: 12,
+                      cursor: "pointer",
+                      minHeight: 104,
+                    }}
+                  >
+                    <div style={{ fontSize: 22, marginBottom: 8 }}>{item.icon}</div>
+                    <div style={{ color: C.white, fontSize: 13, fontWeight: 900 }}>{item.title}</div>
+                    <div style={{ color: "rgba(255,255,255,0.44)", fontSize: 11, lineHeight: 1.35, marginTop: 4 }}>{item.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </section>
+
             {dashboard.notificacoes.naoLidas > 0 && (
               <div style={{ background: "rgba(243,156,18,0.1)", border: "1px solid rgba(243,156,18,0.2)", borderRadius: 12, padding: "10px 14px", marginBottom: 16, fontSize: 13, color: C.gold, fontWeight: 600 }}>
                 🔔 {dashboard.notificacoes.naoLidas} notificação(ns) não lida(s)
@@ -1011,147 +1276,319 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
 
       case "agenda": {
         const hoje = todayKey();
-        const agendaFiltrada = agendaResponsavel === "todos"
+        const normalizedAgendaSearch = agendaSearch.trim().toLowerCase();
+        const agendaPorResponsavel = agendaResponsavel === "todos"
           ? agenda
           : agenda.filter((os) => (
             String(os.responsavel_id || "") === String(agendaResponsavel)
             || (os.auxiliares || []).some((auxiliar) => String(auxiliar.membro_id) === String(agendaResponsavel))
           ));
-        const atrasadas = agendaFiltrada.filter((os) => dateKey(os.previsao) < hoje && os.status !== "concluida");
-        const hojeAgenda = agendaFiltrada.filter((os) => dateKey(os.previsao) === hoje && os.status !== "concluida");
-        const proximas = agendaFiltrada.filter((os) => dateKey(os.previsao) > hoje && os.status !== "concluida");
-        const concluidas = agendaFiltrada.filter((os) => os.status === "concluida");
+        const agendaFiltrada = sortOrdersForManager(agendaPorResponsavel.filter((os) => {
+          if (!normalizedAgendaSearch) return true;
+          const text = `${os.codigo} ${os.embarcacao} ${os.cliente} ${os.local} ${os.responsavel} ${os.descricao} ${os.tipo}`.toLowerCase();
+          return text.includes(normalizedAgendaSearch);
+        }));
+        const atrasadas = agendaFiltrada.filter((os) => dateKey(os.previsao) < hoje && !isClosedOrder(os));
+        const hojeAgenda = agendaFiltrada.filter((os) => dateKey(os.previsao) === hoje && !isClosedOrder(os));
+        const proximas = agendaFiltrada.filter((os) => dateKey(os.previsao) > hoje && !isClosedOrder(os));
+        const concluidas = agendaFiltrada.filter((os) => isClosedOrder(os));
+        const urgentes = agendaFiltrada.filter((os) => !isClosedOrder(os) && ["urgente", "alta"].includes(os.prioridade));
+        const semResponsavel = agendaFiltrada.filter((os) => !isClosedOrder(os) && !os.responsavel && !os.responsavel_id);
+        const workload = equipe
+          .map((member) => ({
+            member,
+            count: agenda.filter((os) => !isClosedOrder(os) && (
+              String(os.responsavel_id || "") === String(member.id)
+              || (os.auxiliares || []).some((auxiliar) => String(auxiliar.membro_id) === String(member.id))
+            )).length,
+          }))
+          .filter((item) => item.count > 0)
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 4);
 
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Agenda</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{agendaFiltrada.length} servicos com previsao</div>
-              <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                Planejamento da oficina/marina baseado na previsao da OS.
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 14 }}>
-              <Field label="Filtrar por responsavel">
-                <select value={agendaResponsavel} onChange={(event) => setAgendaResponsavel(event.target.value)} style={inputStyle}>
-                  <option value="todos">Todos os responsaveis</option>
-                  {equipe.map((member) => <option key={member.id} value={member.id}>{member.nome} - {member.funcao || member.cargo}</option>)}
-                </select>
-              </Field>
-            </div>
-
-            <div className="bordo-card-grid">
-              {[
-                { label: "Atrasadas", value: atrasadas.length, color: C.rust },
-                { label: "Hoje", value: hojeAgenda.length, color: C.gold },
-                { label: "Proximas", value: proximas.length, color: C.aqua },
-                { label: "Concluidas", value: concluidas.length, color: C.green },
-              ].map((item) => (
-                <div key={item.label} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14 }}>
-                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.42)", fontWeight: 700 }}>{item.label}</div>
-                  <div style={{ fontSize: 24, color: item.color, fontWeight: 900, fontFamily: fonts.display }}>{item.value}</div>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Agenda operacional</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{agendaFiltrada.length} servicos com previsao</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Planeje por prazo, responsavel e urgencia sem perder o historico da OS.
+                  </div>
                 </div>
-              ))}
-            </div>
+                <button type="button" onClick={startNewOrder} style={primarySmallButton}>+ Nova OS</button>
+              </div>
 
-            <AgendaSection title="Atrasadas" items={atrasadas} empty="Nenhum servico atrasado." />
-            <AgendaSection title="Hoje" items={hojeAgenda} empty="Nada previsto para hoje." />
-            <AgendaSection title="Proximas" items={proximas} empty="Nenhum servico futuro com previsao." />
-            <AgendaSection title="Concluidas" items={concluidas} empty="Nenhum servico previsto foi concluido ainda." muted />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Atrasadas" value={atrasadas.length} />
+                <SmallStat label="Hoje" value={hojeAgenda.length} />
+                <SmallStat label="Urgentes" value={urgentes.length} />
+                <SmallStat label="Sem resp." value={semResponsavel.length} />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+                <Field label="Responsavel">
+                  <select value={agendaResponsavel} onChange={(event) => setAgendaResponsavel(event.target.value)} style={inputStyle}>
+                    <option value="todos">Todos os responsaveis</option>
+                    {equipe.map((member) => <option key={member.id} value={member.id}>{member.nome} - {member.funcao || member.cargo}</option>)}
+                  </select>
+                </Field>
+                <Field label="Buscar na agenda">
+                  <input
+                    value={agendaSearch}
+                    onChange={(event) => setAgendaSearch(event.target.value)}
+                    placeholder="OS, barco, cliente, local..."
+                    style={inputStyle}
+                  />
+                </Field>
+              </div>
+
+              {workload.length > 0 && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {workload.map(({ member, count }) => (
+                    <span key={member.id} style={tagStyle}>{member.nome}: {count}</span>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <AgendaSection title="Atrasadas" items={atrasadas} empty="Nenhum servico atrasado." onEdit={startEditOrder} />
+            <AgendaSection title="Hoje" items={hojeAgenda} empty="Nada previsto para hoje." onEdit={startEditOrder} />
+            <AgendaSection title="Proximas" items={proximas} empty="Nenhum servico futuro com previsao." onEdit={startEditOrder} />
+            <AgendaSection title="Concluidas" items={concluidas} empty="Nenhum servico previsto foi concluido ainda." muted onEdit={startEditOrder} />
           </div>
         );
       }
 
-      case "operacao":
+      case "operacao": {
+        const normalizedOperationSearch = operationSearch.trim().toLowerCase();
+        const matchesOperationSearch = (...parts) => {
+          if (!normalizedOperationSearch) return true;
+          return parts.filter(Boolean).join(" ").toLowerCase().includes(normalizedOperationSearch);
+        };
+        const visibleModels = modelosOS.filter((modelo) => matchesOperationSearch(modelo.label, modelo.tipo, ...(modelo.tarefas || [])));
+        const visibleAlerts = alertasOperacao.filter((alerta) => matchesOperationSearch(alerta.titulo, alerta.embarcacao, alerta.tipo, alerta.status, alerta.data));
+        const visibleErrors = errosMonitoramento.filter((erro) => matchesOperationSearch(erro.status, erro.method, erro.path, erro.mensagem, erro.request_id));
+        const visibleAudit = auditoria.filter((log) => matchesOperationSearch(log.acao, log.entidade, log.resumo, log.usuario_nome));
+        const criticalAlerts = alertasOperacao.filter((alerta) => alerta.status === "vencido" || alerta.status === "urgente").length;
+        const recentErrors = errosMonitoramento.length;
+        const recentAudit = auditoria.length;
+        const operationViews = [
+          ["modelos", "Modelos"],
+          ["alertas", "Alertas"],
+          ["comunicacao", "Comunicados"],
+          ["sistema", "Sistema"],
+        ];
+
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Operacao avancada</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>Modelos, alertas e auditoria</div>
-            </div>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Controle operacional</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>Modelos de OS, alertas e comunicados</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Padronize servicos, acompanhe vencimentos importantes e registre avisos para a equipe.
+                  </div>
+                </div>
+                <button type="button" onClick={startNewOrder} style={primarySmallButton}>+ Nova OS</button>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Modelos" value={modelosOS.length} />
+                <SmallStat label="Alertas" value={criticalAlerts} />
+                <SmallStat label="Canais" value={3} />
+                <SmallStat label="Sistema" value={recentErrors + recentAudit} />
+              </div>
+
+              <input
+                value={operationSearch}
+                onChange={(event) => setOperationSearch(event.target.value)}
+                placeholder="Buscar modelo, alerta, comunicado ou sistema..."
+                style={inputStyle}
+              />
+
+              <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4 }}>
+                {operationViews.map(([value, label]) => {
+                  const active = operationView === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setOperationView(value)}
+                      style={{
+                        ...ghostButton,
+                        flex: "0 0 auto",
+                        borderColor: active ? C.aqua : "rgba(255,255,255,0.12)",
+                        background: active ? "rgba(35,210,226,0.16)" : ghostButton.background,
+                        color: active ? C.white : ghostButton.color,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
             {operationMessage && <InlineMessage tone={operationMessage.includes("Nao") || operationMessage.includes("Informe") ? "error" : "success"}>{operationMessage}</InlineMessage>}
 
-            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
-              <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Modelos de OS e checklist</div>
-              <div className="bordo-list-grid">
-                {modelosOS.map((modelo) => (
-                  <div key={modelo.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12 }}>
-                    <div style={{ color: C.white, fontWeight: 800, fontSize: 13 }}>{modelo.label}</div>
-                    <div style={{ display: "grid", gap: 5, marginTop: 8 }}>
-                      {modelo.tarefas.map((tarefa) => <span key={tarefa} style={{ color: "rgba(255,255,255,0.58)", fontSize: 11 }}>- {tarefa}</span>)}
+            {operationView === "modelos" && (
+              <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Modelos de OS e checklist</div>
+                    <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
+                      Abra servicos padronizados com tarefas pre-preenchidas.
+                    </div>
+                  </div>
+                  </div>
+                {visibleModels.length === 0 && <StateMessage title="Nenhum modelo encontrado" body="Ajuste a busca para encontrar modelos de OS." compact />}
+                <div className="bordo-list-grid">
+                  {visibleModels.map((modelo) => (
+                    <div key={modelo.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                        <div>
+                          <div style={{ color: C.white, fontWeight: 800, fontSize: 13 }}>{modelo.label}</div>
+                          <div style={{ color: "rgba(255,255,255,0.38)", fontSize: 11, marginTop: 3 }}>{modelo.tipo || "Servico"} · {(modelo.tarefas || []).length} tarefa(s)</div>
+                        </div>
+                        <button type="button" onClick={() => startOrderFromModel(modelo)} style={ghostButton}>Usar</button>
+                      </div>
+                      <div style={{ display: "grid", gap: 5, marginTop: 8 }}>
+                        {(modelo.tarefas || []).slice(0, 6).map((tarefa) => <span key={tarefa} style={{ color: "rgba(255,255,255,0.58)", fontSize: 11 }}>- {tarefa}</span>)}
+                        {(modelo.tarefas || []).length > 6 && <span style={tagStyle}>+{modelo.tarefas.length - 6} tarefa(s)</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {operationView === "alertas" && (
+              <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
+                <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Alertas preventivos</div>
+                {visibleAlerts.length === 0 && <StateMessage title="Sem alertas preventivos" body="Datas de manutencao e documentos dentro da margem ou fora da busca." compact />}
+                {visibleAlerts.map((alerta) => (
+                  <div key={`${alerta.embarcacao_id}-${alerta.tipo}`} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12, borderLeft: `3px solid ${alerta.status === "vencido" ? C.rust : alerta.status === "urgente" ? C.gold : C.aqua}` }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                      <div>
+                        <div style={{ color: C.white, fontWeight: 800, fontSize: 13 }}>{alerta.titulo} · {alerta.embarcacao}</div>
+                        <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 4 }}>
+                          {alerta.data} · {alerta.dias < 0 ? `${Math.abs(alerta.dias)} dia(s) vencido` : `vence em ${alerta.dias} dia(s)`}
+                        </div>
+                      </div>
+                      <span style={{ ...tagStyle, color: alerta.status === "vencido" ? C.rust : alerta.status === "urgente" ? C.gold : C.aqua }}>{alerta.status}</span>
                     </div>
                   </div>
                 ))}
-              </div>
-            </section>
+              </section>
+            )}
 
-            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
-              <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Alertas preventivos</div>
-              {alertasOperacao.length === 0 && <StateMessage title="Sem alertas preventivos" body="Datas de manutencao e documentos dentro da margem." compact />}
-              {alertasOperacao.map((alerta) => (
-                <div key={`${alerta.embarcacao_id}-${alerta.tipo}`} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 12, borderLeft: `3px solid ${alerta.status === "vencido" ? C.rust : alerta.status === "urgente" ? C.gold : C.aqua}` }}>
-                  <div style={{ color: C.white, fontWeight: 800, fontSize: 13 }}>{alerta.titulo} · {alerta.embarcacao}</div>
-                  <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 4 }}>
-                    {alerta.data} · {alerta.dias < 0 ? `${Math.abs(alerta.dias)} dia(s) vencido` : `vence em ${alerta.dias} dia(s)`}
+            {operationView === "comunicacao" && (
+              <section style={{ ...panelStyle, display: "grid", gap: 10, marginBottom: 16 }}>
+                <div>
+                  <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Comunicados operacionais</div>
+                  <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
+                    Registre avisos para app, email ou WhatsApp conforme o canal operacional.
                   </div>
                 </div>
-              ))}
-            </section>
-
-            <section style={{ ...panelStyle, display: "grid", gap: 10, marginBottom: 16 }}>
-              <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Notificacao operacional</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
-                <select value={notificationDraft.canal} onChange={(event) => setNotificationDraft((current) => ({ ...current, canal: event.target.value }))} style={inputStyle}>
-                  <option value="app">App</option>
-                  <option value="email">Email</option>
-                  <option value="whatsapp">WhatsApp</option>
-                </select>
-                <input value={notificationDraft.destinatario} onChange={(event) => setNotificationDraft((current) => ({ ...current, destinatario: event.target.value }))} placeholder="Destino" style={inputStyle} />
-              </div>
-              <input value={notificationDraft.titulo} onChange={(event) => setNotificationDraft((current) => ({ ...current, titulo: event.target.value }))} placeholder="Titulo" style={inputStyle} />
-              <textarea value={notificationDraft.corpo} onChange={(event) => setNotificationDraft((current) => ({ ...current, corpo: event.target.value }))} placeholder="Mensagem" style={{ ...inputStyle, minHeight: 72, resize: "vertical" }} />
-              <button type="button" onClick={saveOperationalNotification} style={primarySmallButton}>Registrar notificacao</button>
-            </section>
-
-            <section style={{ ...panelStyle, display: "grid", gap: 10, marginBottom: 16 }}>
-              <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Erros monitorados</div>
-              {errosMonitoramento.length === 0 && <StateMessage title="Sem erros recentes" body="Falhas capturadas pela API aparecem aqui." compact />}
-              {errosMonitoramento.slice(0, 10).map((erro) => (
-                <div key={erro.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, borderLeft: `3px solid ${C.rust}` }}>
-                  <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>{erro.status || 500} · {erro.method} {erro.path}</div>
-                  <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 3 }}>{erro.mensagem}</div>
-                  <div style={{ color: "rgba(255,255,255,0.32)", fontSize: 10, marginTop: 4 }}>ID {erro.request_id || "-"} · {String(erro.criado_em || "").slice(0, 16).replace("T", " ")}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
+                  <select value={notificationDraft.canal} onChange={(event) => setNotificationDraft((current) => ({ ...current, canal: event.target.value }))} style={inputStyle}>
+                    <option value="app">App</option>
+                    <option value="email">Email</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                  <input value={notificationDraft.destinatario} onChange={(event) => setNotificationDraft((current) => ({ ...current, destinatario: event.target.value }))} placeholder="Destino" style={inputStyle} />
                 </div>
-              ))}
-            </section>
+                <input value={notificationDraft.titulo} onChange={(event) => setNotificationDraft((current) => ({ ...current, titulo: event.target.value }))} placeholder="Titulo" style={inputStyle} />
+                <textarea value={notificationDraft.corpo} onChange={(event) => setNotificationDraft((current) => ({ ...current, corpo: event.target.value }))} placeholder="Mensagem" style={{ ...inputStyle, minHeight: 72, resize: "vertical" }} />
+                <button type="button" onClick={saveOperationalNotification} style={primarySmallButton}>Registrar comunicado</button>
+              </section>
+            )}
 
-            <section style={{ ...panelStyle, display: "grid", gap: 10 }}>
-              <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Auditoria recente</div>
-              {auditoria.length === 0 && <StateMessage title="Sem auditoria ainda" body="Alteracoes importantes aparecem aqui." compact />}
-              {auditoria.slice(0, 20).map((log) => (
-                <div key={log.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10 }}>
-                  <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>{log.acao} · {log.entidade}</div>
-                  <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 3 }}>{log.resumo}</div>
-                  <div style={{ color: "rgba(255,255,255,0.32)", fontSize: 10, marginTop: 4 }}>{log.usuario_nome || "Sistema"} · {String(log.criado_em || "").slice(0, 16).replace("T", " ")}</div>
-                </div>
-              ))}
-            </section>
+            {operationView === "sistema" && (
+              <>
+                <section style={{ ...panelStyle, display: "grid", gap: 10, marginBottom: 16 }}>
+                  <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Erros monitorados</div>
+                  {visibleErrors.length === 0 && <StateMessage title="Sem erros recentes" body="Falhas capturadas pela API aparecem aqui." compact />}
+                  {visibleErrors.slice(0, 10).map((erro) => (
+                    <div key={erro.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, borderLeft: `3px solid ${C.rust}` }}>
+                      <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>{erro.status || 500} · {erro.method} {erro.path}</div>
+                      <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 3 }}>{erro.mensagem}</div>
+                      <div style={{ color: "rgba(255,255,255,0.32)", fontSize: 10, marginTop: 4 }}>ID {erro.request_id || "-"} · {String(erro.criado_em || "").slice(0, 16).replace("T", " ")}</div>
+                    </div>
+                  ))}
+                </section>
+
+                <section style={{ ...panelStyle, display: "grid", gap: 10 }}>
+                  <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>Auditoria recente</div>
+                  {visibleAudit.length === 0 && <StateMessage title="Sem auditoria ainda" body="Alteracoes importantes aparecem aqui." compact />}
+                  {visibleAudit.slice(0, 20).map((log) => (
+                    <div key={log.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10 }}>
+                      <div style={{ color: C.white, fontSize: 12, fontWeight: 800 }}>{log.acao} · {log.entidade}</div>
+                      <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginTop: 3 }}>{log.resumo}</div>
+                      <div style={{ color: "rgba(255,255,255,0.32)", fontSize: 10, marginTop: 4 }}>{log.usuario_nome || "Sistema"} · {String(log.criado_em || "").slice(0, 16).replace("T", " ")}</div>
+                    </div>
+                  ))}
+                </section>
+              </>
+            )}
           </div>
         );
+      }
 
-      case "clientes":
+      case "clientes": {
+        const normalizedClientSearch = clientSearch.trim().toLowerCase();
+        const clientsWithStats = clientes.map((cliente) => {
+          const boats = embarcacoes.filter((embarcacao) => String(embarcacao.cliente_id) === String(cliente.id));
+          const clientOrders = ordens.filter((os) => String(os.cliente_id) === String(cliente.id) || os.cliente === cliente.nome);
+          const openClientOrders = clientOrders.filter((os) => !isClosedOrder(os));
+          const complete = Boolean(cliente.telefone && cliente.email && cliente.documento);
+          return { cliente, boats, clientOrders, openClientOrders, complete };
+        });
+        const visibleClients = clientsWithStats.filter(({ cliente, boats }) => {
+          if (!normalizedClientSearch) return true;
+          const text = `${cliente.nome} ${cliente.telefone} ${cliente.email} ${cliente.documento} ${boats.map((boat) => boat.nome).join(" ")}`.toLowerCase();
+          return text.includes(normalizedClientSearch);
+        });
+        const clientsWithBoats = clientsWithStats.filter((item) => item.boats.length > 0).length;
+        const clientsWithOpenOrders = clientsWithStats.filter((item) => item.openClientOrders.length > 0).length;
+        const incompleteClients = clientsWithStats.filter((item) => !item.complete).length;
+
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Clientes</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{clientes.length} clientes cadastrados</div>
-            </div>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Base de clientes</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{visibleClients.length} de {clientes.length} clientes</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Cadastre, encontre historico e abra OS sem redigitar dados.
+                  </div>
+                </div>
+                <button type="button" onClick={openNewClientForm} style={primarySmallButton}>+ Cliente</button>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Total" value={clientes.length} />
+                <SmallStat label="Com barcos" value={clientsWithBoats} />
+                <SmallStat label="Com OS" value={clientsWithOpenOrders} />
+                <SmallStat label="Incompletos" value={incompleteClients} />
+              </div>
+
+              <input
+                placeholder="Buscar por nome, telefone, email, documento ou barco..."
+                value={clientSearch}
+                onChange={(event) => setClientSearch(event.target.value)}
+                style={inputStyle}
+              />
+            </section>
 
             {clientMessage && <InlineMessage tone={clientMessage.includes("sucesso") ? "success" : "error"}>{clientMessage}</InlineMessage>}
 
-            <form onSubmit={saveClient} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
+            {showClientForm && (
+            <form data-client-form onSubmit={saveClient} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: editingClientId ? "rgba(247,181,80,0.35)" : panelStyle.borderColor }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
                 <div>
                   <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>
@@ -1161,7 +1598,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     Base comercial para OS, embarcacoes e historico.
                   </div>
                 </div>
-                {editingClientId && <button type="button" onClick={clearClientForm} style={ghostButton}>Cancelar</button>}
+                <button type="button" onClick={clearClientForm} style={ghostButton}>Cancelar</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
                 <Field label="Nome">
@@ -1182,6 +1619,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               </Field>
               <button type="submit" style={primarySmallButton}>{editingClientId ? "Salvar cliente" : "Cadastrar cliente"}</button>
             </form>
+            )}
 
             {clientHistory && (
               <HistoryPanel
@@ -1193,39 +1631,99 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
             )}
 
             <div className="bordo-list-grid">
-              {clientes.length === 0 && <StateMessage title="Nenhum cliente cadastrado" body="Cadastre o primeiro cliente para acelerar a abertura de OS." compact />}
-              {clientes.map((cliente) => (
+              {visibleClients.length === 0 && <StateMessage title="Nenhum cliente encontrado" body="Cadastre o primeiro cliente ou ajuste a busca." compact />}
+              {visibleClients.map(({ cliente, boats, clientOrders, openClientOrders, complete }) => (
                 <div key={cliente.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 10 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 700, color: C.white }}>{cliente.nome}</div>
                       <div style={{ fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{cliente.telefone || "Sem telefone"} · {cliente.email || "sem email"}</div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                        <span style={tagStyle}>{boats.length} barco(s)</span>
+                        <span style={tagStyle}>{clientOrders.length} OS</span>
+                        <span style={{ ...tagStyle, color: openClientOrders.length ? C.gold : C.green }}>{openClientOrders.length} aberta(s)</span>
+                        <span style={{ ...tagStyle, color: complete ? C.green : C.rust }}>{complete ? "Cadastro ok" : "Completar dados"}</span>
+                      </div>
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
                       <button type="button" onClick={() => openClientHistory(cliente)} style={ghostButton}>
                         {historyLoading === `cliente-${cliente.id}` ? "Abrindo..." : "Historico"}
                       </button>
+                      <button type="button" onClick={() => startOrderForClient(cliente)} style={ghostButton}>Nova OS</button>
                       <button type="button" onClick={() => editClient(cliente)} style={ghostButton}>Editar</button>
                     </div>
                   </div>
+                  {boats.length > 0 && (
+                    <div style={{ marginTop: 10, display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {boats.slice(0, 4).map((boat) => <span key={boat.id} style={tagStyle}>{boat.nome}</span>)}
+                      {boats.length > 4 && <span style={tagStyle}>+{boats.length - 4}</span>}
+                    </div>
+                  )}
                   {cliente.observacao && <p style={{ fontSize: 12, color: "rgba(255,255,255,0.55)", margin: "10px 0 0" }}>{cliente.observacao}</p>}
                 </div>
               ))}
             </div>
           </div>
         );
+      }
 
-      case "embarcacoes":
+      case "embarcacoes": {
+        const today = todayKey();
+        const normalizedBoatSearch = boatSearch.trim().toLowerCase();
+        const boatsWithStats = embarcacoes.map((embarcacao) => {
+          const boatOrders = ordens.filter((os) => String(os.embarcacao_id) === String(embarcacao.id) || os.embarcacao === embarcacao.nome);
+          const openBoatOrders = boatOrders.filter((os) => !isClosedOrder(os));
+          const maintenance = dateKey(embarcacao.proxima_manutencao);
+          const documentDue = dateKey(embarcacao.validade_documento);
+          const maintenanceOverdue = maintenance && maintenance < today;
+          const documentOverdue = documentDue && documentDue < today;
+          const hasAlert = maintenanceOverdue || documentOverdue;
+          const complete = Boolean(embarcacao.cliente_id && embarcacao.tipo && embarcacao.tamanho && embarcacao.registro);
+          return { embarcacao, boatOrders, openBoatOrders, maintenance, documentDue, maintenanceOverdue, documentOverdue, hasAlert, complete };
+        });
+        const visibleBoats = boatsWithStats.filter(({ embarcacao }) => {
+          if (!normalizedBoatSearch) return true;
+          const text = `${embarcacao.nome} ${embarcacao.cliente_nome} ${embarcacao.tipo} ${embarcacao.tamanho} ${embarcacao.marca} ${embarcacao.modelo} ${embarcacao.registro}`.toLowerCase();
+          return text.includes(normalizedBoatSearch);
+        });
+        const linkedBoats = boatsWithStats.filter((item) => item.embarcacao.cliente_id).length;
+        const boatsWithOpenOrders = boatsWithStats.filter((item) => item.openBoatOrders.length > 0).length;
+        const boatsWithAlerts = boatsWithStats.filter((item) => item.hasAlert).length;
+        const incompleteBoats = boatsWithStats.filter((item) => !item.complete).length;
+
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Embarcacoes</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{embarcacoes.length} barcos cadastrados</div>
-            </div>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Frota e embarcacoes</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{visibleBoats.length} de {embarcacoes.length} barcos</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Consulte cliente, manutencao, documentos, historico, fotos e QR.
+                  </div>
+                </div>
+                <button type="button" onClick={openNewBoatForm} style={primarySmallButton}>+ Barco</button>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Vinculados" value={linkedBoats} />
+                <SmallStat label="Com OS" value={boatsWithOpenOrders} />
+                <SmallStat label="Alertas" value={boatsWithAlerts} />
+                <SmallStat label="Incompletos" value={incompleteBoats} />
+              </div>
+
+              <input
+                placeholder="Buscar por barco, cliente, tipo, marca, modelo ou registro..."
+                value={boatSearch}
+                onChange={(event) => setBoatSearch(event.target.value)}
+                style={inputStyle}
+              />
+            </section>
 
             {boatMessage && <InlineMessage tone={boatMessage.includes("sucesso") ? "success" : "error"}>{boatMessage}</InlineMessage>}
 
-            <form onSubmit={saveBoat} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
+            {showBoatForm && (
+            <form data-boat-form onSubmit={saveBoat} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: editingBoatId ? "rgba(247,181,80,0.35)" : panelStyle.borderColor }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
                 <div>
                   <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>
@@ -1235,7 +1733,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     Vincule o barco ao cliente para abrir OS com poucos cliques.
                   </div>
                 </div>
-                {editingBoatId && <button type="button" onClick={clearBoatForm} style={ghostButton}>Cancelar</button>}
+                <button type="button" onClick={clearBoatForm} style={ghostButton}>Cancelar</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
                 <Field label="Nome da embarcacao">
@@ -1274,6 +1772,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               </Field>
               <button type="submit" style={primarySmallButton}>{editingBoatId ? "Salvar embarcacao" : "Cadastrar embarcacao"}</button>
             </form>
+            )}
 
             {photoPanel?.tipo === "embarcacao" && (
               <PhotoPanel
@@ -1304,20 +1803,42 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                 title={`Historico de ${boatHistory.embarcacao.nome}`}
                 subtitle={boatHistory.embarcacao.cliente_nome || "Sem cliente vinculado"}
                 ordens={boatHistory.ordens}
+                limpezas={boatHistory.limpezas || []}
                 onClose={() => setBoatHistory(null)}
               />
             )}
 
             <div className="bordo-list-grid">
-              {embarcacoes.length === 0 && <StateMessage title="Nenhuma embarcacao cadastrada" body="Cadastre barcos para a OS puxar cliente e dados automaticamente." compact />}
-              {embarcacoes.map((embarcacao) => (
-                <div key={embarcacao.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 10 }}>
+              {visibleBoats.length === 0 && <StateMessage title="Nenhuma embarcacao encontrada" body="Cadastre barcos ou ajuste a busca." compact />}
+              {visibleBoats.map(({ embarcacao, boatOrders, openBoatOrders, maintenance, documentDue, maintenanceOverdue, documentOverdue, hasAlert, complete }) => (
+                (() => {
+                  const boatCleanings = limpezas.filter((limpeza) => String(limpeza.embarcacao_id) === String(embarcacao.id) || limpeza.embarcacao === embarcacao.nome);
+                  const activeCleaning = boatCleanings.find((limpeza) => !isClosedOrder(limpeza));
+                  const lastCleaning = activeCleaning || boatCleanings[0];
+                  const cleaningDraft = boatCleaningDraft[embarcacao.id] || { observacao: "" };
+                  const showCleaningPanel = String(activeBoatCleaningId) === String(embarcacao.id);
+                  return (
+                <div key={embarcacao.id} style={{
+                  background: "rgba(255,255,255,0.05)",
+                  border: `1px solid ${hasAlert ? "rgba(192,57,43,0.42)" : "rgba(255,255,255,0.07)"}`,
+                  borderRadius: 14,
+                  padding: 14,
+                  marginBottom: 10,
+                }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 700, color: C.white }}>{embarcacao.nome}</div>
                       <div style={{ fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{embarcacao.cliente_nome || "Sem cliente"} · {embarcacao.tipo || "tipo livre"}</div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                        <span style={tagStyle}>{boatOrders.length} OS</span>
+                        <span style={tagStyle}>{boatCleanings.length} limpeza(s)</span>
+                        <span style={{ ...tagStyle, color: openBoatOrders.length ? C.gold : C.green }}>{openBoatOrders.length} aberta(s)</span>
+                        <span style={{ ...tagStyle, color: complete ? C.green : C.rust }}>{complete ? "Cadastro ok" : "Completar dados"}</span>
+                      </div>
                     </div>
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                      <button type="button" onClick={() => setActiveBoatCleaningId(showCleaningPanel ? null : embarcacao.id)} style={primarySmallButton}>Limpeza</button>
+                      <button type="button" onClick={() => startOrderForBoat(embarcacao)} style={ghostButton}>Nova OS</button>
                       <button type="button" onClick={() => openPhotoPanel("embarcacao", embarcacao)} style={ghostButton}>Fotos</button>
                       <button type="button" onClick={() => openQrPanel(embarcacao)} style={ghostButton}>QR</button>
                       <button type="button" onClick={() => openBoatHistory(embarcacao)} style={ghostButton}>
@@ -1330,36 +1851,161 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     {[embarcacao.tamanho, embarcacao.marca, embarcacao.modelo, embarcacao.registro].filter(Boolean).map((item) => (
                       <span key={item} style={{ fontSize: 10, background: "rgba(255,255,255,0.08)", borderRadius: 5, padding: "2px 7px", color: "rgba(255,255,255,0.5)" }}>{item}</span>
                     ))}
+                    <span style={{ ...tagStyle, color: maintenanceOverdue ? C.rust : "rgba(255,255,255,0.5)" }}>Manut.: {maintenance || "sem data"}</span>
+                    <span style={{ ...tagStyle, color: documentOverdue ? C.rust : "rgba(255,255,255,0.5)" }}>Doc.: {documentDue || "sem data"}</span>
                   </div>
+                  {embarcacao.observacao && <p style={{ fontSize: 12, color: "rgba(255,255,255,0.55)", margin: "10px 0 0" }}>{embarcacao.observacao}</p>}
+                  {showCleaningPanel && (
+                    <div style={{ marginTop: 12, background: "rgba(35,210,226,0.07)", border: "1px solid rgba(35,210,226,0.16)", borderRadius: 12, padding: 12, display: "grid", gap: 10 }}>
+                      <div>
+                        <div style={{ color: C.white, fontWeight: 900, fontSize: 13 }}>Limpeza deste barco</div>
+                        <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, marginTop: 3 }}>
+                          Registre limpeza, marque checklist, anexe fotos e salve no historico da embarcacao.
+                        </div>
+                      </div>
+
+                      {!activeCleaning && (
+                        <>
+                          {lastCleaning && (
+                            <div style={{ color: "rgba(255,255,255,0.52)", fontSize: 11, lineHeight: 1.4 }}>
+                              Ultima limpeza: {dateKey(lastCleaning.concluido_em || lastCleaning.criado_em) || "sem data"} · {lastCleaning.responsavel || "sem responsavel"}
+                            </div>
+                          )}
+                          <label style={{ display: "grid", gap: 6, color: "rgba(255,255,255,0.58)", fontSize: 12, fontWeight: 800 }}>
+                            Observacoes da limpeza
+                            <textarea
+                              value={cleaningDraft.observacao || ""}
+                              onChange={(event) => setBoatCleaningDraft((current) => ({
+                                ...current,
+                                [embarcacao.id]: { ...(current[embarcacao.id] || {}), observacao: event.target.value },
+                              }))}
+                              placeholder="Ex.: limpeza de rotina, barco sera usado hoje, encontrou avaria..."
+                              style={{ ...inputStyle, minHeight: 74, resize: "vertical" }}
+                            />
+                          </label>
+                          <button type="button" onClick={() => criarLimpezaParaBarco(embarcacao)} style={primarySmallButton}>
+                            Criar limpeza e abrir checklist
+                          </button>
+                        </>
+                      )}
+
+                      {activeCleaning && (
+                        <>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
+                            <div>
+                              <div style={{ color: C.white, fontSize: 12, fontWeight: 900 }}>{activeCleaning.codigo}</div>
+                              <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, marginTop: 2 }}>{activeCleaning.responsavel || "Sem responsavel"} · {dateKey(activeCleaning.criado_em) || "sem data"}</div>
+                            </div>
+                            <StatusBadge status={activeCleaning.status} />
+                          </div>
+                          {activeCleaning.observacao && <div style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, lineHeight: 1.4 }}>{activeCleaning.observacao}</div>}
+                          {(activeCleaning.itens || []).map((item) => (
+                            <button key={item.id} type="button" onClick={() => toggleLimpezaItem(activeCleaning.id, item.id)} style={{
+                              display: "flex", alignItems: "center", gap: 8, width: "100%",
+                              background: "transparent", border: "none", padding: "6px 0", textAlign: "left", cursor: "pointer",
+                              color: Number(item.done) ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.76)",
+                              textDecoration: Number(item.done) ? "line-through" : "none",
+                            }}>
+                              <span style={{
+                                width: 18, height: 18, borderRadius: 6, flexShrink: 0,
+                                border: `2px solid ${Number(item.done) ? C.green : "rgba(255,255,255,0.20)"}`,
+                                background: Number(item.done) ? C.green : "transparent",
+                                color: C.white, fontSize: 10, display: "grid", placeItems: "center",
+                              }}>{Number(item.done) ? "✓" : ""}</span>
+                              <span style={{ fontSize: 12 }}>{item.item}</span>
+                            </button>
+                          ))}
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                            <button type="button" onClick={() => openPhotoPanel("limpeza", activeCleaning)} style={ghostButton}>
+                              Fotos ({Number(activeCleaning.fotos || 0)})
+                            </button>
+                            <button type="button" onClick={() => updateLimpezaStatus(activeCleaning.id, activeCleaning.status === "em_andamento" ? "concluida" : "em_andamento")} style={primarySmallButton}>
+                              {activeCleaning.status === "em_andamento" ? "Marcar pronta" : "Iniciar"}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
+                  );
+                })()
               ))}
             </div>
           </div>
         );
+      }
 
-      case "equipe":
+      case "equipe": {
+        const normalizedTeamSearch = teamSearch.trim().toLowerCase();
+        const teamWithStats = equipe.map((member) => {
+          const memberOrders = ordens.filter((os) => !isClosedOrder(os) && (
+            String(os.responsavel_id || "") === String(member.id)
+            || (os.auxiliares || []).some((auxiliar) => String(auxiliar.membro_id) === String(member.id))
+          ));
+          const taskTotal = memberOrders.reduce((sum, os) => sum + (os.itens || []).length, 0);
+          const taskDone = memberOrders.reduce((sum, os) => sum + (os.itens || []).filter((item) => Number(item.done)).length, 0);
+          const availability = member.disponibilidade || member.status || "disponivel";
+          const complete = Boolean(member.telefone && member.funcao && member.habilitacao);
+          return { member, memberOrders, taskTotal, taskDone, availability, complete };
+        });
+        const visibleTeam = teamWithStats.filter(({ member, availability }) => {
+          const matchesAvailability = teamAvailability === "todos" || availability === teamAvailability;
+          if (!matchesAvailability) return false;
+          if (!normalizedTeamSearch) return true;
+          const text = `${member.nome} ${member.funcao} ${member.cargo} ${member.telefone} ${member.habilitacao} ${member.certificado}`.toLowerCase();
+          return text.includes(normalizedTeamSearch);
+        });
+        const availableCount = teamWithStats.filter((item) => item.availability === "disponivel").length;
+        const busyCount = teamWithStats.filter((item) => ["ocupado", "indisponivel"].includes(item.availability)).length;
+        const assignedCount = teamWithStats.filter((item) => item.memberOrders.length > 0).length;
+        const incompleteCount = teamWithStats.filter((item) => !item.complete).length;
+
         return (
           <div className="bordo-page-body">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "end", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
-              <div>
-                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Equipe operacional</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{equipe.length} prestadores</div>
-                <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                  Convide funcionarios, cadastre prestadores e acompanhe tarefas executadas.
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Equipe operacional</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{visibleTeam.length} de {equipe.length} prestadores</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Convide funcionarios, acompanhe disponibilidade e distribua OS pela carga real.
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                  <button type="button" onClick={toggleTeamInvite} style={primarySmallButton}>
+                    {showTeamInvite ? "Fechar convite" : "Convidar funcionario"}
+                  </button>
+                  <button type="button" onClick={openNewTeamForm} style={ghostButton}>
+                    Novo prestador
+                  </button>
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
-                <button type="button" onClick={() => setShowTeamInvite((value) => !value)} style={primarySmallButton}>
-                  {showTeamInvite ? "Fechar convite" : "Convidar funcionario"}
-                </button>
-                <button type="button" onClick={() => {
-                  clearTeamForm();
-                  setTimeout(() => document.querySelector("[data-team-form]")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
-                }} style={ghostButton}>
-                  Novo prestador
-                </button>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Dispon." value={availableCount} />
+                <SmallStat label="Ocupados" value={busyCount} />
+                <SmallStat label="Com OS" value={assignedCount} />
+                <SmallStat label="Incompletos" value={incompleteCount} />
               </div>
-            </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+                <Field label="Buscar na equipe">
+                  <input
+                    value={teamSearch}
+                    onChange={(event) => setTeamSearch(event.target.value)}
+                    placeholder="Nome, funcao, telefone, documento..."
+                    style={inputStyle}
+                  />
+                </Field>
+                <Field label="Disponibilidade">
+                  <select value={teamAvailability} onChange={(event) => setTeamAvailability(event.target.value)} style={inputStyle}>
+                    <option value="todos">Todas</option>
+                    {availabilityOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </Field>
+              </div>
+            </section>
 
             {teamMessage && <InlineMessage tone={teamMessage.includes("sucesso") ? "success" : "error"}>{teamMessage}</InlineMessage>}
 
@@ -1413,6 +2059,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               </div>
             )}
 
+            {showTeamForm && (
             <form data-team-form onSubmit={saveTeamMember} style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16, borderColor: editingTeamId ? "rgba(247,181,80,0.35)" : panelStyle.borderColor }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
                 <div>
@@ -1423,7 +2070,7 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     Edite funcao, telefone, documentos e disponibilidade da equipe.
                   </div>
                 </div>
-                {editingTeamId && <button type="button" onClick={clearTeamForm} style={ghostButton}>Cancelar</button>}
+                <button type="button" onClick={clearTeamForm} style={ghostButton}>Cancelar</button>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
                 <Field label="Nome">
@@ -1454,61 +2101,213 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
               </Field>
               <button type="submit" style={primarySmallButton}>{editingTeamId ? "Salvar alteracoes" : "Cadastrar prestador"}</button>
             </form>
+            )}
 
             <div className="bordo-list-grid">
-            {equipe.length === 0 && <StateMessage title="Nenhum prestador cadastrado" body="Cadastre a equipe para organizar agenda e responsaveis por OS." compact />}
-            {equipe.map(m => (
-              <div key={m.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 10 }}>
+            {visibleTeam.length === 0 && <StateMessage title="Nenhum prestador encontrado" body="Cadastre a equipe ou ajuste a busca e filtros." compact />}
+            {visibleTeam.map(({ member: m, memberOrders, taskTotal, taskDone, availability, complete }) => {
+              const progress = taskTotal ? Math.round((taskDone / taskTotal) * 100) : 0;
+              return (
+              <div key={m.id} style={{
+                background: "rgba(255,255,255,0.05)",
+                border: `1px solid ${complete ? "rgba(255,255,255,0.07)" : "rgba(192,57,43,0.35)"}`,
+                borderRadius: 14,
+                padding: 14,
+                marginBottom: 10,
+              }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <span style={{ fontSize: 28 }}>{m.avatar || "👤"}</span>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 14, fontWeight: 700, color: C.white }}>{m.nome}</div>
                     <div style={{ fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{m.funcao || m.cargo} · {m.telefone || "sem telefone"}</div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+                      <span style={tagStyle}>{memberOrders.length} OS aberta(s)</span>
+                      <span style={tagStyle}>{taskDone}/{taskTotal} tarefas</span>
+                      <span style={{ ...tagStyle, color: complete ? C.green : C.rust }}>{complete ? "Cadastro ok" : "Completar dados"}</span>
+                    </div>
                     {m.observacao && <div style={{ fontSize: 11, color: "rgba(255,255,255,0.36)", marginTop: 4 }}>{m.observacao}</div>}
                   </div>
                   <div style={{ display: "grid", gap: 8, justifyItems: "end" }}>
-                    <StatusBadge status={m.status || m.disponibilidade || "ok"} />
+                    <StatusBadge status={availability || "ok"} />
+                    <button type="button" onClick={() => startOrderForTeamMember(m)} style={ghostButton}>Criar OS para ele</button>
                     <button type="button" onClick={() => editTeamMember(m)} style={ghostButton}>Editar</button>
                   </div>
                 </div>
+                <div style={{ height: 6, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden", marginTop: 10 }}>
+                  <div style={{ width: `${progress}%`, height: "100%", borderRadius: 99, background: progress === 100 ? C.green : C.aqua }} />
+                </div>
               </div>
-            ))}
+              );
+            })}
             </div>
           </div>
         );
+      }
 
-      case "ordens": {
-        const orderSections = [
-          { id: "ativas", label: "Abertas", statuses: ["aguardando", "em_andamento"] },
-          { id: "aguardando", label: "Aguardando", statuses: ["aguardando"] },
-          { id: "em_andamento", label: "Em andamento", statuses: ["em_andamento"] },
-          { id: "finalizadas", label: "Finalizadas", statuses: ["concluida", "cancelada"] },
-          { id: "todas", label: "Todas", statuses: null },
-        ];
-        const activeSection = orderSections.find((section) => section.id === orderSection) || orderSections[0];
-        const visibleOrders = activeSection.statuses
-          ? filteredOrders.filter((os) => activeSection.statuses.includes(os.status))
-          : filteredOrders;
-        const sectionCount = (section) => (
-          section.statuses
-            ? filteredOrders.filter((os) => section.statuses.includes(os.status)).length
-            : filteredOrders.length
-        );
+      case "limpeza": {
+        const abertas = limpezas.filter((item) => !isClosedOrder(item));
+        const prontas = limpezas.filter((item) => isClosedOrder(item));
+        const emAndamento = limpezas.filter((item) => item.status === "em_andamento");
+        const porBarco = limpezas.reduce((groups, item) => {
+          const key = item.embarcacao_id || item.embarcacao || "manual";
+          if (!groups[key]) groups[key] = { barco: item.embarcacao || "Embarcacao", cliente: item.cliente || "", items: [] };
+          groups[key].items.push(item);
+          return groups;
+        }, {});
 
         return (
           <div className="bordo-page-body">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "end", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
               <div>
-                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Ordens</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{visibleOrders.length} de {ordens.length} ordens</div>
-                <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                  Abra uma nova OS ou acompanhe abertas, em andamento e finalizadas.
+                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Marinharia e limpeza</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{limpezas.length} registro(s) por barco</div>
+                <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                  Aqui ficam as rotinas de limpeza vinculadas diretamente a cada embarcacao, com checklist, fotos, observacoes e data.
                 </div>
               </div>
-              <button type="button" onClick={startNewOrder} style={primarySmallButton}>+ Nova OS</button>
-            </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Abertas" value={abertas.length} />
+                <SmallStat label="Andamento" value={emAndamento.length} />
+                <SmallStat label="Prontas" value={prontas.length} />
+              </div>
+              {operationMessage && (
+                <div style={{ color: /pronta|iniciada/i.test(operationMessage) ? C.green : C.rust, background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 700 }}>
+                  {operationMessage}
+                </div>
+              )}
+            </section>
 
-            {orderMessage && <InlineMessage tone={orderMessage.includes("sucesso") ? "success" : "error"}>{orderMessage}</InlineMessage>}
+            {photoPanel?.tipo === "limpeza" && (
+              <PhotoPanel
+                panel={photoPanel}
+                form={photoForm}
+                message={photoMessage}
+                saving={photoSaving}
+                onClose={closePhotoPanel}
+                onSubmit={savePhoto}
+                onFile={updatePhotoFile}
+                onChange={(field, value) => setPhotoForm((current) => ({ ...current, [field]: value }))}
+              />
+            )}
+
+            {limpezas.length === 0 && (
+              <StateMessage title="Nenhuma limpeza registrada" body="Quando a equipe de limpeza escolher um barco e salvar a rotina, o registro aparece aqui por embarcacao." compact />
+            )}
+
+            <div className="bordo-list-grid">
+              {Object.entries(porBarco).map(([key, group]) => (
+                <div key={key} style={{ ...panelStyle, marginBottom: 12, display: "grid", gap: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
+                    <div>
+                      <div style={{ color: C.white, fontFamily: fonts.display, fontWeight: 900 }}>{group.barco}</div>
+                      <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>{group.cliente || "Sem cliente"}</div>
+                    </div>
+                    <span style={tagStyle}>{group.items.length} registro(s)</span>
+                  </div>
+
+                  {group.items.map((limpeza) => {
+                    const progress = orderProgress(limpeza);
+                    return (
+                      <div key={limpeza.id} style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 12, padding: 12 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start", marginBottom: 8 }}>
+                          <div>
+                            <div style={{ color: C.white, fontSize: 13, fontWeight: 900 }}>{limpeza.codigo}</div>
+                            <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, marginTop: 3 }}>
+                              {dateKey(limpeza.concluido_em || limpeza.criado_em) || "Sem data"} · {limpeza.responsavel || "Sem responsavel"}
+                            </div>
+                          </div>
+                          <StatusBadge status={limpeza.status} />
+                        </div>
+                        {limpeza.observacao && <p style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, margin: "0 0 8px", lineHeight: 1.45 }}>{limpeza.observacao}</p>}
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+                          <span style={tagStyle}>{progress.done}/{progress.total} itens</span>
+                          <span style={tagStyle}>{Number(limpeza.fotos || 0)} foto(s)</span>
+                          <span style={tagStyle}>{limpeza.local || "Sem local"}</span>
+                        </div>
+                        {(limpeza.itens || []).map((item) => (
+                          <button key={item.id} type="button" onClick={() => toggleLimpezaItem(limpeza.id, item.id)} style={{
+                            display: "flex", alignItems: "center", gap: 8, width: "100%",
+                            background: "transparent", border: "none", padding: "6px 0", textAlign: "left", cursor: "pointer",
+                            color: Number(item.done) ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.72)",
+                            textDecoration: Number(item.done) ? "line-through" : "none",
+                          }}>
+                            <span style={{
+                              width: 18, height: 18, borderRadius: 6, flexShrink: 0,
+                              border: `2px solid ${Number(item.done) ? C.green : "rgba(255,255,255,0.20)"}`,
+                              background: Number(item.done) ? C.green : "transparent",
+                              color: C.white, fontSize: 10, display: "grid", placeItems: "center",
+                            }}>{Number(item.done) ? "✓" : ""}</span>
+                            <span style={{ fontSize: 12 }}>{item.item}</span>
+                          </button>
+                        ))}
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+                          {!isClosedOrder(limpeza) && (
+                            <button type="button" onClick={() => updateLimpezaStatus(limpeza.id, limpeza.status === "em_andamento" ? "concluida" : "em_andamento")} style={primarySmallButton}>
+                              {limpeza.status === "em_andamento" ? "Marcar pronta" : "Iniciar"}
+                            </button>
+                          )}
+                          <button type="button" onClick={() => openPhotoPanel("limpeza", limpeza)} style={ghostButton}>
+                            Fotos
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      case "ordens": {
+        const today = todayKey();
+        const openOrders = ordens.filter((os) => !isClosedOrder(os));
+        const overdueOrders = openOrders.filter((os) => dateKey(os.previsao) && dateKey(os.previsao) < today);
+        const dueTodayOrders = openOrders.filter((os) => dateKey(os.previsao) === today);
+        const urgentOrders = openOrders.filter((os) => ["urgente", "alta"].includes(os.prioridade));
+        const unassignedOrders = openOrders.filter((os) => !os.responsavel && !os.responsavel_id);
+        const orderSections = [
+          { id: "ativas", label: "Abertas", filter: (os) => !isClosedOrder(os) },
+          { id: "atrasadas", label: "Atrasadas", filter: (os) => !isClosedOrder(os) && dateKey(os.previsao) && dateKey(os.previsao) < today },
+          { id: "hoje", label: "Hoje", filter: (os) => !isClosedOrder(os) && dateKey(os.previsao) === today },
+          { id: "em_andamento", label: "Em andamento", filter: (os) => os.status === "em_andamento" },
+          { id: "sem_responsavel", label: "Sem responsavel", filter: (os) => !isClosedOrder(os) && !os.responsavel && !os.responsavel_id },
+          { id: "finalizadas", label: "Finalizadas", filter: (os) => isClosedOrder(os) },
+          { id: "todas", label: "Todas", filter: () => true },
+        ];
+        const activeSection = orderSections.find((section) => section.id === orderSection) || orderSections[0];
+        const visibleOrders = sortOrdersForManager(filteredOrders.filter(activeSection.filter));
+        const sectionCount = (section) => filteredOrders.filter(section.filter).length;
+
+        return (
+          <div className="bordo-page-body">
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Central de servicos</div>
+                  <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{visibleOrders.length} de {ordens.length} OS</div>
+                  <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                    Priorize prazo, responsavel, andamento e evidencias sem sair da tela.
+                  </div>
+                </div>
+                <button type="button" onClick={startNewOrder} style={primarySmallButton}>+ Nova OS</button>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Abertas" value={openOrders.length} />
+                <SmallStat label="Atraso" value={overdueOrders.length} />
+                <SmallStat label="Hoje" value={dueTodayOrders.length} />
+                <SmallStat label="Urgentes" value={urgentOrders.length} />
+              </div>
+              {unassignedOrders.length > 0 && (
+                <InlineMessage tone="error">
+                  {unassignedOrders.length} OS aberta(s) sem responsavel definido.
+                </InlineMessage>
+              )}
+            </section>
+
+            {orderMessage && <InlineMessage tone={/sucesso|atualizad|registrad|criad|salv/i.test(orderMessage) ? "success" : "error"}>{orderMessage}</InlineMessage>}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 12 }}>
               <input
@@ -1578,25 +2377,27 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                       {editingOrderId ? "Editar ordem de servico" : "Nova ordem de servico"}
                     </div>
                     <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
-                      Vincule um barco cadastrado ou crie uma OS avulsa preenchendo manualmente.
+                      Selecione um barco cadastrado para puxar cliente automaticamente, ou deixe como OS avulsa.
                     </div>
                   </div>
                   <button type="button" onClick={closeOrderForm} style={ghostButton}>Cancelar</button>
                 </div>
-                <button type="button" onClick={startManualServiceOrder} style={{ ...ghostButton, width: "100%" }}>
-                  Criar OS avulsa sem vincular barco
-                </button>
                 <div style={{ color: C.aqua, fontSize: 11, fontWeight: 800, letterSpacing: 1.4, textTransform: "uppercase" }}>Identificacao</div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-                  <Field label="Barco cadastrado (opcional)">
+                  <Field label={`Barco cadastrado (${embarcacoes.length})`}>
                     <select value={orderForm.embarcacao_id} onChange={(event) => selectOrderBoat(event.target.value)} style={inputStyle}>
-                      <option value="">Digitar manualmente</option>
+                      <option value="">OS avulsa / digitar manualmente</option>
                       {embarcacoes.map((embarcacao) => (
                         <option key={embarcacao.id} value={embarcacao.id}>
-                          {embarcacao.nome}{embarcacao.cliente_nome ? ` - ${embarcacao.cliente_nome}` : ""}
+                          {embarcacao.nome}{embarcacao.cliente_nome ? ` - ${embarcacao.cliente_nome}` : " - sem cliente"}
                         </option>
                       ))}
                     </select>
+                    {embarcacoes.length === 0 && (
+                      <span style={{ color: C.gold, fontSize: 11, lineHeight: 1.35 }}>
+                        Nenhum barco carregado. Cadastre em Barcos/Embarcacoes ou confira seu acesso.
+                      </span>
+                    )}
                   </Field>
                   <Field label="Modelo de OS">
                     <select value={orderForm.modelo || ""} onChange={(event) => selectOrderModel(event.target.value)} style={inputStyle}>
@@ -1621,12 +2422,30 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                   </Field>
                 </div>
                 <div style={{ color: C.aqua, fontSize: 11, fontWeight: 800, letterSpacing: 1.4, textTransform: "uppercase" }}>Execucao</div>
+                <div style={{ background: "rgba(35,210,226,0.08)", border: "1px solid rgba(35,210,226,0.16)", borderRadius: 12, padding: 10, color: "rgba(255,255,255,0.58)", fontSize: 12, lineHeight: 1.45 }}>
+                  Escolha quem vai executar. A OS fica atribuida para esse funcionario continuar no local, registrar fotos, tarefas e observacoes.
+                </div>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-                  <Field label="Responsavel">
-                    <select value={orderForm.responsavel_id} onChange={(event) => selectOrderResponsible(event.target.value)} style={inputStyle}>
-                      <option value="">Digitar manualmente</option>
-                      {equipe.map((member) => <option key={member.id} value={member.id}>{member.nome} - {member.funcao || member.cargo}</option>)}
+                  <Field label="Responsavel pela execucao">
+                    <select value={selectedResponsibleValue} onChange={(event) => selectOrderResponsible(event.target.value)} style={inputStyle}>
+                      <option value="">Sem funcionario / digitar manualmente</option>
+                      {responsibleOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
+                    {orderForm.responsavel_id && (
+                      <span style={{ color: C.green, fontSize: 11, lineHeight: 1.35 }}>
+                        Vai aparecer para {orderForm.responsavel} em Minhas OS.
+                      </span>
+                    )}
+                    {!orderForm.responsavel_id && orderForm.responsavel === managerName && (
+                      <span style={{ color: C.gold, fontSize: 11, lineHeight: 1.35 }}>
+                        Gestor selecionado. Para aparecer no app do funcionario, escolha um membro cadastrado da equipe.
+                      </span>
+                    )}
+                    {equipe.length === 0 && (
+                      <span style={{ color: "rgba(255,255,255,0.42)", fontSize: 11, lineHeight: 1.35 }}>
+                        Nenhum funcionario carregado ainda. Cadastre em Equipe ou use o gestor/manual.
+                      </span>
+                    )}
                   </Field>
                   {!orderForm.responsavel_id && (
                     <Field label="Responsavel manual">
@@ -1652,7 +2471,26 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     </Field>
                   )}
                 </div>
-                <div style={{ color: C.aqua, fontSize: 11, fontWeight: 800, letterSpacing: 1.4, textTransform: "uppercase" }}>Checklist e descricao</div>
+                <div style={{ color: C.aqua, fontSize: 11, fontWeight: 800, letterSpacing: 1.4, textTransform: "uppercase" }}>Descricao e checklist</div>
+                <Field label="Descricao do servico">
+                  <textarea
+                    value={orderForm.descricao}
+                    onChange={(event) => updateOrderForm("descricao", event.target.value)}
+                    style={{ ...inputStyle, minHeight: 96, resize: "vertical" }}
+                    placeholder="Explique o que precisa ser feito, observacoes do cliente, local ou cuidado importante."
+                  />
+                </Field>
+                {!editingOrderId && (
+                  <Field label="Checklist inicial, uma tarefa por linha">
+                    <textarea
+                      value={orderForm.tarefas}
+                      onChange={(event) => updateOrderForm("tarefas", event.target.value)}
+                      style={{ ...inputStyle, minHeight: 112, resize: "vertical" }}
+                      placeholder={"Ex.: Registrar foto antes\nConferir material\nExecutar servico\nRegistrar foto depois"}
+                    />
+                  </Field>
+                )}
+                <div style={{ color: C.aqua, fontSize: 11, fontWeight: 800, letterSpacing: 1.4, textTransform: "uppercase" }}>Apoio da equipe</div>
                 <Field label="Auxiliares">
                   <div style={{ ...panelStyle, padding: 10, display: "grid", gap: 8 }}>
                     {equipe.length === 0 && <span style={{ color: "rgba(255,255,255,0.42)", fontSize: 12 }}>Cadastre a equipe para selecionar auxiliares.</span>}
@@ -1668,14 +2506,6 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                     ))}
                   </div>
                 </Field>
-                <Field label="Descricao do servico">
-                  <textarea value={orderForm.descricao} onChange={(event) => updateOrderForm("descricao", event.target.value)} style={{ ...inputStyle, minHeight: 86, resize: "vertical" }} />
-                </Field>
-                {!editingOrderId && (
-                  <Field label="Tarefas iniciais, uma por linha">
-                    <textarea value={orderForm.tarefas} onChange={(event) => updateOrderForm("tarefas", event.target.value)} style={{ ...inputStyle, minHeight: 86, resize: "vertical" }} />
-                  </Field>
-                )}
                 <button type="submit" disabled={savingOrder} style={primarySmallButton}>
                   {savingOrder ? "Salvando..." : editingOrderId ? "Salvar OS" : "Criar OS"}
                 </button>
@@ -1684,8 +2514,19 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
 
             <div className="bordo-list-grid">
             {visibleOrders.length === 0 && <StateMessage title="Nenhuma OS encontrada" body="Crie uma nova ordem ou ajuste os filtros." compact />}
-            {visibleOrders.map(os => (
-              <div key={os.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 10 }}>
+            {visibleOrders.map(os => {
+              const progress = orderProgress(os);
+              const due = dateKey(os.previsao);
+              const isOverdue = !isClosedOrder(os) && due && due < today;
+              const isDueToday = !isClosedOrder(os) && due === today;
+              return (
+              <div key={os.id} style={{
+                background: "rgba(255,255,255,0.05)",
+                border: `1px solid ${isOverdue ? "rgba(192,57,43,0.42)" : os.prioridade === "urgente" ? "rgba(243,156,18,0.34)" : "rgba(255,255,255,0.07)"}`,
+                borderRadius: 14,
+                padding: 14,
+                marginBottom: 10,
+              }}>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
                   <div>
                     <div style={{ fontSize: 14, fontWeight: 700, color: C.white }}>{os.codigo}</div>
@@ -1699,6 +2540,12 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                   <span style={{ fontSize: 10, background: "rgba(255,255,255,0.08)", borderRadius: 5, padding: "2px 7px", color: "rgba(255,255,255,0.5)" }}>{os.tipo}</span>
                   <span style={{ fontSize: 10, background: "rgba(255,255,255,0.08)", borderRadius: 5, padding: "2px 7px", color: os.prioridade === "urgente" ? C.rust : "rgba(255,255,255,0.5)" }}>{os.prioridade}</span>
                   <span style={{ fontSize: 10, background: "rgba(255,255,255,0.08)", borderRadius: 5, padding: "2px 7px", color: "rgba(255,255,255,0.5)" }}>{os.responsavel || "—"}</span>
+                  <span style={{ ...tagStyle, color: isOverdue ? C.rust : isDueToday ? C.gold : "rgba(255,255,255,0.5)" }}>Prazo: {due || "sem data"}</span>
+                  <span style={tagStyle}>{progress.done}/{progress.total} tarefas</span>
+                  <span style={tagStyle}>{Number(os.fotos || 0)} foto(s)</span>
+                </div>
+                <div style={{ height: 6, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden", marginTop: 10 }}>
+                  <div style={{ width: `${progress.percent}%`, height: "100%", borderRadius: 99, background: progress.percent === 100 ? C.green : C.aqua }} />
                 </div>
                 {(os.auxiliares || []).length > 0 && (
                   <div style={{ marginTop: 8 }}>
@@ -1805,47 +2652,123 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
                 </>
                 )}
               </div>
-            ))}
+              );
+            })}
             </div>
           </div>
         );
       }
 
-      case "bercos":
+      case "bercos": {
+        const normalizedBerthSearch = berthSearch.trim().toLowerCase();
+        const berthStats = {
+          livre: bercos.filter((b) => b.status === "livre").length,
+          ocupado: bercos.filter((b) => b.status === "ocupado").length,
+          reservado: bercos.filter((b) => b.status === "reservado").length,
+          manutencao: bercos.filter((b) => b.status === "manutencao").length,
+        };
+        const occupancyPercent = bercos.length ? Math.round((berthStats.ocupado / bercos.length) * 100) : 0;
+        const visibleBerths = bercos.filter((b) => {
+          const matchesStatus = berthStatus === "todos" || b.status === berthStatus;
+          if (!matchesStatus) return false;
+          if (!normalizedBerthSearch) return true;
+          const text = `${b.numero} ${b.embarcacao} ${b.cliente} ${b.status} ${b.entrada} ${b.saida}`.toLowerCase();
+          return text.includes(normalizedBerthSearch);
+        });
+
         return (
           <div className="bordo-page-body">
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Berços</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{bercos.length} vagas</div>
-            </div>
+            <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 14 }}>
+              <div>
+                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 900, letterSpacing: 2, textTransform: "uppercase" }}>Mapa de bercos</div>
+                <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>{visibleBerths.length} de {bercos.length} vagas</div>
+                <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 4, lineHeight: 1.45 }}>
+                  Acompanhe ocupacao, reservas e vagas em manutencao da marina.
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                <SmallStat label="Ocupados" value={berthStats.ocupado} />
+                <SmallStat label="Livres" value={berthStats.livre} />
+                <SmallStat label="Reservas" value={berthStats.reservado} />
+                <SmallStat label="Manut." value={berthStats.manutencao} />
+              </div>
+
+              <div style={{ background: "rgba(255,255,255,0.05)", borderRadius: 12, padding: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", color: "rgba(255,255,255,0.58)", fontSize: 12, fontWeight: 800, marginBottom: 8 }}>
+                  <span>Ocupacao atual</span>
+                  <span>{occupancyPercent}%</span>
+                </div>
+                <div style={{ height: 7, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden" }}>
+                  <div style={{ width: `${occupancyPercent}%`, height: "100%", borderRadius: 99, background: occupancyPercent >= 85 ? C.rust : occupancyPercent >= 65 ? C.gold : C.aqua }} />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
+                <Field label="Buscar berco">
+                  <input
+                    value={berthSearch}
+                    onChange={(event) => setBerthSearch(event.target.value)}
+                    placeholder="Numero, barco, cliente..."
+                    style={inputStyle}
+                  />
+                </Field>
+                <Field label="Status">
+                  <select value={berthStatus} onChange={(event) => setBerthStatus(event.target.value)} style={inputStyle}>
+                    <option value="todos">Todos</option>
+                    <option value="livre">Livre</option>
+                    <option value="ocupado">Ocupado</option>
+                    <option value="reservado">Reservado</option>
+                    <option value="manutencao">Manutencao</option>
+                  </select>
+                </Field>
+              </div>
+            </section>
+
             <div className="bordo-list-grid">
-            {bercos.map(b => (
-              <div key={b.id} style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 8 }}>
+            {visibleBerths.length === 0 && <StateMessage title="Nenhum berco encontrado" body="Ajuste a busca ou filtro de status." compact />}
+            {visibleBerths.map(b => {
+              const tone = b.status === "ocupado" ? C.aqua : b.status === "reservado" ? C.gold : b.status === "manutencao" ? C.rust : C.green;
+              const isAttention = b.status === "manutencao" || b.status === "reservado";
+              return (
+              <div key={b.id} style={{
+                background: "rgba(255,255,255,0.05)",
+                border: `1px solid ${isAttention ? `${tone}66` : "rgba(255,255,255,0.07)"}`,
+                borderRadius: 14,
+                padding: 14,
+                marginBottom: 8,
+              }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                     <div style={{
                       width: 36, height: 36, borderRadius: 10,
-                      background: b.status === "ocupado" ? C.aqua + "33" : b.status === "reservado" ? C.gold + "33" : b.status === "manutencao" ? C.rust + "33" : "rgba(255,255,255,0.06)",
+                      background: `${tone}33`,
                       display: "flex", alignItems: "center", justifyContent: "center",
-                      fontSize: 14, fontWeight: 800, color: b.status === "ocupado" ? C.aqua : b.status === "reservado" ? C.gold : b.status === "manutencao" ? C.rust : "rgba(255,255,255,0.3)"
+                      fontSize: 14, fontWeight: 800, color: tone,
                     }}>
                       {b.numero}
                     </div>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: C.white }}>{b.embarcacao}</div>
-                      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.3)" }}>{b.cliente}</div>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: C.white }}>{b.embarcacao || "Vaga sem embarcacao"}</div>
+                      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.38)" }}>{b.cliente || "Sem cliente vinculado"}</div>
                     </div>
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <StatusBadge status={b.status} />
-                    {b.status === "ocupado" && <div style={{ fontSize: 10, color: "rgba(255,255,255,0.3)", marginTop: 3 }}>{b.entrada} → {b.saida}</div>}
                   </div>
                 </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+                  <span style={{ ...tagStyle, color: tone }}>Berco {b.numero}</span>
+                  {b.entrada && <span style={tagStyle}>Entrada: {b.entrada}</span>}
+                  {b.saida && <span style={tagStyle}>Saida: {b.saida}</span>}
+                </div>
               </div>
-            ))}
+              );
+            })}
             </div>
           </div>
         );
+      }
     }
   };
 
@@ -1864,52 +2787,17 @@ export default function GestorMarina({ profile, onLogout, onCompany, onPlatformA
       </div>
       {renderTab()}
 
-      <div className="bordo-bottom-nav" style={{
-        position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)",
-        maxWidth: 480, width: "100%",
-        background: "rgba(10,37,64,0.95)", backdropFilter: "blur(12px)",
-        borderTop: "1px solid rgba(255,255,255,0.06)",
-        display: keyboardOpen ? "none" : "flex", justifyContent: "flex-start", gap: 4, padding: "6px 6px",
-        paddingBottom: "calc(6px + env(safe-area-inset-bottom, 6px))",
-        overflowX: "auto",
-        WebkitOverflowScrolling: "touch",
-        zIndex: 100
-      }}>
-        {tabs.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)} style={{
-            display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
-            background: "transparent", border: "none", cursor: "pointer", padding: "6px 8px",
-            minWidth: 58,
-            opacity: tab === t.id ? 1 : 0.4, transition: "opacity 0.2s"
-          }}>
-            <span style={{ fontSize: 20 }}>{t.icon}</span>
-            <span style={{ fontSize: 10, fontWeight: 700, color: C.white, letterSpacing: 0.5 }}>{t.label}</span>
-          </button>
-        ))}
-        <button onClick={onCompany} style={{
-          display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
-          background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px", opacity: 0.55
-        }}>
-          <span style={{ fontSize: 20 }}>🏢</span>
-          <span style={{ fontSize: 10, fontWeight: 700, color: C.white }}>Empresa</span>
-        </button>
-        {profile.platformAdmin && (
-          <button onClick={onPlatformAdmin} style={{
-            display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
-            background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px", opacity: 0.75
-          }}>
-            <span style={{ fontSize: 20 }}>🛡️</span>
-            <span style={{ fontSize: 10, fontWeight: 700, color: C.white }}>BORDO</span>
-          </button>
-        )}
-        <button onClick={onLogout} style={{
-          display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
-          background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px", opacity: 0.4
-        }}>
-          <span style={{ fontSize: 20 }}>🚪</span>
-          <span style={{ fontSize: 10, fontWeight: 700, color: C.white }}>Sair</span>
-        </button>
-      </div>
+      <AppNav
+        tabs={tabs}
+        activeTab={tab}
+        onTabChange={changeTab}
+        hidden={keyboardOpen}
+        actions={[
+          { id: "empresa", icon: "🏢", label: "Empresa", onClick: onCompany },
+          ...(profile.platformAdmin ? [{ id: "admin-bordo", icon: "🛡️", label: "Admin BORDO", onClick: onPlatformAdmin }] : []),
+          { id: "sair", icon: "🚪", label: "Sair", onClick: onLogout, danger: true },
+        ]}
+      />
     </div>
   );
 }
@@ -2331,7 +3219,7 @@ function ReportPhotos({ title, fotos }) {
   );
 }
 
-function HistoryPanel({ title, subtitle, ordens, onClose }) {
+function HistoryPanel({ title, subtitle, ordens, limpezas = [], onClose }) {
   return (
     <section style={{
       ...panelStyle,
@@ -2351,14 +3239,47 @@ function HistoryPanel({ title, subtitle, ordens, onClose }) {
         <div>
           <div style={{ fontFamily: fonts.display, color: C.white, fontWeight: 800 }}>{title}</div>
           <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
-            {subtitle} · {ordens.length} ordem(ns) de servico
+            {subtitle} · {ordens.length} OS · {limpezas.length} limpeza(s)
           </div>
         </div>
         <button type="button" onClick={onClose} style={ghostButton}>Fechar</button>
       </div>
 
-      {ordens.length === 0 && (
-        <StateMessage title="Sem historico ainda" body="Quando uma OS for aberta para este cadastro, ela aparece aqui." compact />
+      {ordens.length === 0 && limpezas.length === 0 && (
+        <StateMessage title="Sem historico ainda" body="Quando uma OS ou limpeza for registrada para este cadastro, ela aparece aqui." compact />
+      )}
+
+      {limpezas.length > 0 && (
+        <div style={{ display: "grid", gap: 8 }}>
+          <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, letterSpacing: 1.3, textTransform: "uppercase" }}>Limpezas registradas</div>
+          {limpezas.map((limpeza) => {
+            const progress = orderProgress(limpeza);
+            return (
+              <div key={`limpeza-${limpeza.id}`} style={{ background: "rgba(35,210,226,0.07)", border: "1px solid rgba(35,210,226,0.14)", borderRadius: 12, padding: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: C.white }}>{limpeza.codigo}</div>
+                    <div style={{ fontSize: 12, color: "rgba(255,255,255,0.42)" }}>
+                      {dateKey(limpeza.concluido_em || limpeza.criado_em) || "Sem data"} · {limpeza.responsavel || "Sem responsavel"}
+                    </div>
+                  </div>
+                  <StatusBadge status={limpeza.status} />
+                </div>
+                {limpeza.observacao && <p style={{ color: "rgba(255,255,255,0.62)", fontSize: 12, margin: "8px 0" }}>{limpeza.observacao}</p>}
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <span style={tagStyle}>Limpeza</span>
+                  <span style={tagStyle}>{progress.done}/{progress.total} itens</span>
+                  <span style={tagStyle}>{Number(limpeza.fotos || 0)} foto(s)</span>
+                  <span style={tagStyle}>{limpeza.local || "Sem local"}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {ordens.length > 0 && (
+        <div style={{ color: C.gold, fontSize: 11, fontWeight: 900, letterSpacing: 1.3, textTransform: "uppercase" }}>Ordens de servico</div>
       )}
 
       {ordens.map((os) => (
@@ -2386,7 +3307,7 @@ function HistoryPanel({ title, subtitle, ordens, onClose }) {
   );
 }
 
-function AgendaSection({ title, items, empty, muted = false }) {
+function AgendaSection({ title, items, empty, muted = false, onEdit }) {
   return (
     <section style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
@@ -2395,15 +3316,37 @@ function AgendaSection({ title, items, empty, muted = false }) {
       </div>
       {items.length === 0 && <StateMessage title={empty} body="A agenda muda conforme a previsao das ordens de servico." compact />}
       <div className="bordo-list-grid">
-        {items.map((os) => <AgendaCard key={os.id} os={os} muted={muted} />)}
+        {items.map((os) => <AgendaCard key={os.id} os={os} muted={muted} onEdit={onEdit} />)}
       </div>
     </section>
   );
 }
 
-function AgendaCard({ os, muted }) {
+function AgendaCard({ os, muted, onEdit }) {
+  const today = todayKey();
+  const due = dateKey(os.previsao);
+  const delta = daysBetween(today, due);
+  const progress = orderProgress(os);
+  const overdue = !isClosedOrder(os) && due && due < today;
+  const dueToday = !isClosedOrder(os) && due === today;
+  const dueLabel = overdue
+    ? `${Math.abs(delta)} dia(s) em atraso`
+    : dueToday
+      ? "Vence hoje"
+      : delta != null && delta > 0
+        ? `Em ${delta} dia(s)`
+        : due || "Sem data";
+  const dueColor = overdue ? C.rust : dueToday ? C.gold : C.aqua;
+
   return (
-    <div style={{ background: "rgba(255,255,255,0.05)", borderRadius: 14, padding: 14, marginBottom: 10, opacity: muted ? 0.7 : 1 }}>
+    <div style={{
+      background: "rgba(255,255,255,0.05)",
+      border: `1px solid ${overdue ? "rgba(192,57,43,0.42)" : dueToday ? "rgba(243,156,18,0.34)" : "rgba(255,255,255,0.07)"}`,
+      borderRadius: 14,
+      padding: 14,
+      marginBottom: 10,
+      opacity: muted ? 0.7 : 1,
+    }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
         <div>
           <div style={{ fontSize: 14, color: C.white, fontWeight: 800 }}>{os.codigo}</div>
@@ -2418,8 +3361,18 @@ function AgendaCard({ os, muted }) {
       {os.descricao && <p style={{ color: "rgba(255,255,255,0.58)", fontSize: 12, marginBottom: 8 }}>{os.descricao}</p>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <span style={tagStyle}>{os.tipo || "Servico"}</span>
-        <span style={tagStyle}>{os.prioridade || "normal"}</span>
+        <span style={{ ...tagStyle, color: ["urgente", "alta"].includes(os.prioridade) ? C.gold : "rgba(255,255,255,0.5)" }}>{os.prioridade || "normal"}</span>
+        <span style={{ ...tagStyle, color: dueColor }}>{dueLabel}</span>
+        <span style={tagStyle}>{progress.done}/{progress.total} tarefas</span>
       </div>
+      <div style={{ height: 6, borderRadius: 99, background: "rgba(255,255,255,0.10)", overflow: "hidden", marginTop: 10 }}>
+        <div style={{ width: `${progress.percent}%`, height: "100%", borderRadius: 99, background: progress.percent === 100 ? C.green : C.aqua }} />
+      </div>
+      {onEdit && (
+        <button type="button" onClick={() => onEdit(os)} style={{ ...ghostButton, width: "100%", marginTop: 10 }}>
+          Editar OS
+        </button>
+      )}
     </div>
   );
 }
@@ -2427,7 +3380,9 @@ function AgendaCard({ os, muted }) {
 function PhotoPanel({ panel, form, message, saving, onClose, onSubmit, onFile, onChange }) {
   const title = panel.tipo === "ordem"
     ? `Fotos da ${panel.item.codigo}`
-    : `Fotos de ${panel.item.nome}`;
+    : panel.tipo === "limpeza"
+      ? `Fotos da limpeza ${panel.item.embarcacao || panel.item.codigo}`
+      : `Fotos de ${panel.item.nome}`;
 
   return (
     <section style={{ ...panelStyle, display: "grid", gap: 12, marginBottom: 16 }}>
@@ -2446,7 +3401,33 @@ function PhotoPanel({ panel, form, message, saving, onClose, onSubmit, onFile, o
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 10 }}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
           <Field label="Foto">
-            <input type="file" accept="image/*" onChange={(event) => onFile(event.target.files?.[0])} style={inputStyle} />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...primarySmallButton, textAlign: "center", cursor: "pointer" }}>
+                Tirar foto
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(event) => {
+                    onFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                  style={{ display: "none" }}
+                />
+              </label>
+              <label style={{ ...ghostButton, textAlign: "center", cursor: "pointer" }}>
+                Escolher arquivo
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    onFile(event.target.files?.[0]);
+                    event.target.value = "";
+                  }}
+                  style={{ display: "none" }}
+                />
+              </label>
+            </div>
           </Field>
           <Field label="Categoria">
             <select value={form.categoria} onChange={(event) => onChange("categoria", event.target.value)} style={inputStyle}>

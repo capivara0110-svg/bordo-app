@@ -3,6 +3,7 @@ import { C, fonts } from "../styles/theme.js";
 import { api, syncOfflineQueue } from "../services/api.js";
 import { PERFIS_SISTEMA } from "../data/mock.js";
 import StatusBadge from "../components/StatusBadge.jsx";
+import AppNav from "../components/AppNav.jsx";
 import { compressImageFile } from "../utils/photos.js";
 
 function dateKey(value) {
@@ -40,6 +41,7 @@ function sortOrdersForWork(items) {
 
 export default function NauticoPro({ profile, onLogout }) {
   const fullProfile = PERFIS_SISTEMA.find(p => p.id === profile.id) || profile;
+  const isMarinharia = fullProfile.id === "marinharia";
   const workerTabs = fullProfile.id === "marinheiro"
     ? [
         { id: "hoje", icon: "⚓", label: "Hoje" },
@@ -48,6 +50,13 @@ export default function NauticoPro({ profile, onLogout }) {
         { id: "tripulacao", icon: "👥", label: "Equipe" },
         { id: "estoque", icon: "📦", label: "Estoque" },
       ]
+    : isMarinharia
+      ? [
+          { id: "hoje", icon: "🧽", label: "Limpeza" },
+          { id: "checklist", icon: "✅", label: "Checklist" },
+          { id: "fotos", icon: "📷", label: "Fotos" },
+          { id: "diario", icon: "📋", label: "Registro" },
+        ]
     : [
         { id: "hoje", icon: "⚓", label: "Hoje" },
         { id: "ordens", icon: "🔧", label: "Serviços" },
@@ -64,6 +73,8 @@ export default function NauticoPro({ profile, onLogout }) {
   const [tripulacao, setTripulacao] = useState([]);
   const [estoque, setEstoque] = useState([]);
   const [ordens, setOrdens] = useState([]);
+  const [limpezas, setLimpezas] = useState([]);
+  const [embarcacoes, setEmbarcacoes] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Modal de criar
@@ -74,8 +85,10 @@ export default function NauticoPro({ profile, onLogout }) {
   const [photoMessage, setPhotoMessage] = useState("");
   const [photoSaving, setPhotoSaving] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
+  const [checklistMessage, setChecklistMessage] = useState("");
+  const [cleaningDraft, setCleaningDraft] = useState({ embarcacao_id: "", observacao: "" });
   const [executionNotes, setExecutionNotes] = useState({});
-  const [orderView, setOrderView] = useState("abertas");
+  const [orderView, setOrderView] = useState("afazer");
   const [isOnline, setIsOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
   const [syncInfo, setSyncInfo] = useState({ synced: 0, remaining: 0 });
   const tabs = workerTabs;
@@ -87,18 +100,22 @@ export default function NauticoPro({ profile, onLogout }) {
     async function loadData() {
       setLoading(true);
       try {
-        const [d, cl, t, e, o] = await Promise.all([
+        const [d, cl, t, e, o, l, boats] = await Promise.all([
           api.diario.listar(),
           api.checklist.listar(),
           api.tripulacao.listar(),
           api.estoque.listar(),
           api.ordens.listar(),
+          api.limpezas.listar(),
+          api.embarcacoes.operacionais(),
         ]);
         setDiario(d);
         setChecklist(cl);
         setTripulacao(t);
         setEstoque(e);
         setOrdens(o);
+        setLimpezas(l);
+        setEmbarcacoes(boats);
       } catch (err) {
         console.error("Erro ao carregar dados:", err);
       }
@@ -154,17 +171,43 @@ export default function NauticoPro({ profile, onLogout }) {
     try {
       const novo = await api.checklist.criar(formData.categoria, formData.item);
       setChecklist([...checklist, novo]);
+      setChecklistMessage("Item adicionado ao checklist.");
       setShowModal(null);
       setFormData({});
     } catch (err) { alert(err.message); }
   };
 
-  const openPhotoPanel = async (os) => {
+  const adicionarModeloChecklist = async (modelo) => {
+    setChecklistMessage("");
+    const currentKeys = new Set(checklist.map((item) => `${item.categoria}::${item.item}`.toLowerCase()));
+    const missing = modelo.itens.filter(([categoria, item]) => !currentKeys.has(`${categoria}::${item}`.toLowerCase()));
+
+    if (missing.length === 0) {
+      setChecklistMessage(`${modelo.nome} ja esta completo.`);
+      return;
+    }
+
+    try {
+      const created = [];
+      for (const [categoria, item] of missing) {
+        const novo = await api.checklist.criar(categoria, item);
+        created.push(novo);
+      }
+      setChecklist((current) => [...current, ...created]);
+      setChecklistMessage(`${created.length} item(ns) adicionados em ${modelo.nome}.`);
+    } catch (err) {
+      setChecklistMessage(err.message || "Nao foi possivel adicionar o modelo.");
+    }
+  };
+
+  const openPhotoPanel = async (item, tipo = "ordem") => {
     setPhotoMessage("");
     setPhotoForm({ url: "", legenda: "", categoria: "geral" });
     try {
-      const fotos = await api.ordens.fotos(os.id);
-      setPhotoPanel({ item: os, fotos });
+      const fotos = tipo === "limpeza"
+        ? await api.limpezas.fotos(item.id)
+        : await api.ordens.fotos(item.id);
+      setPhotoPanel({ item, fotos, tipo });
     } catch (err) {
       setPhotoMessage(err.message || "Nao foi possivel carregar as fotos");
     }
@@ -186,6 +229,16 @@ export default function NauticoPro({ profile, onLogout }) {
     }
   };
 
+  const toggleLimpezaItem = async (limpezaId, itemId) => {
+    setOrderMessage("");
+    try {
+      const updated = await api.limpezas.toggleItem(limpezaId, itemId);
+      setLimpezas((current) => current.map((item) => (item.id === limpezaId ? updated : item)));
+    } catch (err) {
+      setOrderMessage(err.message || "Nao foi possivel marcar o item.");
+    }
+  };
+
   const updateOrderStatus = async (orderId, status) => {
     setOrderMessage("");
     try {
@@ -197,6 +250,17 @@ export default function NauticoPro({ profile, onLogout }) {
     }
   };
 
+  const updateLimpezaStatus = async (limpezaId, status) => {
+    setOrderMessage("");
+    try {
+      const updated = await api.limpezas.atualizarStatus(limpezaId, status);
+      setLimpezas((current) => current.map((item) => (item.id === limpezaId ? updated : item)));
+      setOrderMessage(status === "concluida" ? "Limpeza marcada como pronta." : "Limpeza iniciada.");
+    } catch (err) {
+      setOrderMessage(err.message || "Nao foi possivel atualizar a limpeza.");
+    }
+  };
+
   const finishOrder = async (os) => {
     const tasks = os.itens || [];
     const openTasks = tasks.filter((item) => !Number(item.done)).length;
@@ -204,6 +268,37 @@ export default function NauticoPro({ profile, onLogout }) {
       return;
     }
     await updateOrderStatus(os.id, "concluida");
+  };
+
+  const finishLimpeza = async (limpeza) => {
+    const tasks = limpeza.itens || [];
+    const openTasks = tasks.filter((item) => !Number(item.done)).length;
+    if (openTasks > 0 && !window.confirm(`Ainda existem ${openTasks} item(ns) pendente(s). Marcar o barco como pronto mesmo assim?`)) {
+      return;
+    }
+    await updateLimpezaStatus(limpeza.id, "concluida");
+  };
+
+  const criarLimpezaBarco = async () => {
+    const embarcacaoId = Number(cleaningDraft.embarcacao_id);
+    if (!embarcacaoId) {
+      setOrderMessage("Escolha o barco antes de salvar a limpeza.");
+      return;
+    }
+    setOrderMessage("");
+    try {
+      const created = await api.limpezas.criar({
+        embarcacao_id: embarcacaoId,
+        responsavel: fullProfile.user?.name,
+        previsao: todayKey(),
+        observacao: cleaningDraft.observacao,
+      });
+      setLimpezas((current) => [created, ...current]);
+      setCleaningDraft({ embarcacao_id: "", observacao: "" });
+      setOrderMessage("Limpeza criada e vinculada ao barco.");
+    } catch (err) {
+      setOrderMessage(err.message || "Nao foi possivel criar a limpeza.");
+    }
   };
 
   const registerExecution = async (orderId) => {
@@ -258,11 +353,20 @@ export default function NauticoPro({ profile, onLogout }) {
     setPhotoSaving(true);
     setPhotoMessage("");
     try {
-      const saved = await api.ordens.adicionarFoto(photoPanel.item.id, photoForm);
+      const isCleaningPhoto = photoPanel.tipo === "limpeza";
+      const saved = isCleaningPhoto
+        ? await api.limpezas.adicionarFoto(photoPanel.item.id, photoForm)
+        : await api.ordens.adicionarFoto(photoPanel.item.id, photoForm);
       setPhotoPanel((current) => ({ ...current, fotos: [saved, ...current.fotos] }));
-      setOrdens((current) => current.map((os) => (
-        os.id === photoPanel.item.id ? { ...os, fotos: Number(os.fotos || 0) + 1 } : os
-      )));
+      if (isCleaningPhoto) {
+        setLimpezas((current) => current.map((item) => (
+          item.id === photoPanel.item.id ? { ...item, fotos: Number(item.fotos || 0) + 1 } : item
+        )));
+      } else {
+        setOrdens((current) => current.map((os) => (
+          os.id === photoPanel.item.id ? { ...os, fotos: Number(os.fotos || 0) + 1 } : os
+        )));
+      }
       setPhotoForm({ url: "", legenda: "", categoria: "geral" });
       setPhotoMessage("Foto salva com sucesso.");
     } catch (err) {
@@ -320,32 +424,93 @@ export default function NauticoPro({ profile, onLogout }) {
       case "hoje": {
         const today = todayKey();
         const openOrders = sortOrdersForWork(ordens.filter((os) => !isClosedOrder(os)));
-        const dueToday = openOrders.filter((os) => dateKey(os.previsao) === today);
-        const overdue = openOrders.filter((os) => dateKey(os.previsao) && dateKey(os.previsao) < today);
-        const urgent = openOrders.filter((os) => ["urgente", "alta"].includes(os.prioridade));
-        const nextOrders = openOrders.slice(0, 4);
+        const openCleanings = sortOrdersForWork(limpezas.filter((item) => !isClosedOrder(item)));
+        const workOrders = isMarinharia ? openCleanings : openOrders;
+        const dueToday = workOrders.filter((item) => dateKey(item.previsao) === today);
+        const overdue = workOrders.filter((os) => dateKey(os.previsao) && dateKey(os.previsao) < today);
+        const urgent = workOrders.filter((os) => ["urgente", "alta"].includes(os.prioridade));
+        const nextOrders = workOrders.slice(0, 4);
+        const inProgress = workOrders.filter((os) => os.status === "em_andamento");
+        const cleaningHistory = isMarinharia
+          ? limpezas
+              .filter((item) => isClosedOrder(item))
+              .slice()
+              .sort((a, b) => String(b.concluido_em || b.criado_em || "").localeCompare(String(a.concluido_em || a.criado_em || "")))
+          : [];
+        const historyByBoat = cleaningHistory.reduce((groups, item) => {
+          const key = item.embarcacao_id || item.embarcacao || "manual";
+          if (!groups[key]) groups[key] = { barco: item.embarcacao || "Embarcacao", cliente: item.cliente || "", items: [] };
+          groups[key].items.push(item);
+          return groups;
+        }, {});
 
         return (
           <div className="bordo-page-body">
             <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Rotina de hoje</div>
+              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>{isMarinharia ? "Rotina de limpeza" : "Rotina de hoje"}</div>
               <div style={{ fontSize: 20, fontWeight: 900, color: C.white, fontFamily: fonts.display }}>
-                {fullProfile.user?.name || "Trabalhador nautico"}
+                {isMarinharia ? "Barcos prontos para o patrao" : (fullProfile.user?.name || "Trabalhador nautico")}
               </div>
               <div style={{ color: "rgba(255,255,255,0.45)", fontSize: 12, marginTop: 4 }}>
-                Prioridade, prazo, checklist e foto no mesmo lugar.
+                {isMarinharia
+                  ? "Limpeza, conferencias, fotos e pendencias no mesmo lugar."
+                  : "Prioridade, prazo, checklist e foto no mesmo lugar."}
               </div>
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 14 }}>
-              <MiniMetric label="Hoje" value={dueToday.length} color={C.aqua} compact />
+              <MiniMetric label={isMarinharia ? "Para limpar" : "Hoje"} value={isMarinharia ? workOrders.length : dueToday.length} color={C.aqua} compact />
               <MiniMetric label="Atraso" value={overdue.length} color={overdue.length ? C.rust : C.green} compact />
-              <MiniMetric label="Urgente" value={urgent.length} color={urgent.length ? C.gold : C.green} compact />
+              <MiniMetric label={isMarinharia ? "Andamento" : "Urgente"} value={isMarinharia ? inProgress.length : urgent.length} color={(isMarinharia ? inProgress.length : urgent.length) ? C.gold : C.green} compact />
             </div>
 
             {syncInfo.synced > 0 && (
               <div style={{ color: C.green, background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 700, marginBottom: 12 }}>
                 {syncInfo.synced} registro(s) offline sincronizado(s).
+              </div>
+            )}
+
+            {isMarinharia && (
+              <section style={{ background: "rgba(255,255,255,0.055)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, padding: 14, marginBottom: 14, display: "grid", gap: 10 }}>
+                <div>
+                  <div style={{ color: C.white, fontWeight: 900, fontSize: 14 }}>Registrar limpeza do barco</div>
+                  <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 3 }}>
+                    Escolha a embarcacao, registre observacoes, fotos e marque o checklist feito.
+                  </div>
+                </div>
+                <label style={fieldStyle}>
+                  Embarcacao
+                  <select
+                    value={cleaningDraft.embarcacao_id}
+                    onChange={(event) => setCleaningDraft((current) => ({ ...current, embarcacao_id: event.target.value }))}
+                    style={inputStyle}
+                  >
+                    <option value="">Escolher barco</option>
+                    {embarcacoes.map((barco) => (
+                      <option key={barco.id} value={barco.id}>
+                        {barco.nome}{barco.cliente_nome ? ` - ${barco.cliente_nome}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label style={fieldStyle}>
+                  Observacoes da limpeza
+                  <textarea
+                    value={cleaningDraft.observacao}
+                    onChange={(event) => setCleaningDraft((current) => ({ ...current, observacao: event.target.value }))}
+                    placeholder="Ex.: limpeza de rotina, barco sera usado hoje, encontrou avaria no estofado..."
+                    style={{ ...inputStyle, minHeight: 78, resize: "vertical" }}
+                  />
+                </label>
+                <button type="button" onClick={criarLimpezaBarco} style={primaryButton}>
+                  Salvar limpeza do barco
+                </button>
+              </section>
+            )}
+
+            {orderMessage && (
+              <div style={{ color: /criada|iniciada|pronta/i.test(orderMessage) ? C.green : C.rust, background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 700, marginBottom: 12 }}>
+                {orderMessage}
               </div>
             )}
 
@@ -362,9 +527,11 @@ export default function NauticoPro({ profile, onLogout }) {
               />
             )}
 
-            {openOrders.length === 0 && (
+            {workOrders.length === 0 && (
               <div style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 16, padding: 18, color: "rgba(255,255,255,0.58)", fontSize: 13, lineHeight: 1.5 }}>
-                Sem servico aberto para voce agora. Use diario e checklist quando precisar registrar algo da embarcacao ou da rotina.
+                {isMarinharia
+                  ? "Nenhum barco separado para limpeza agora. Use o checklist para registrar a rotina e deixar claro quando algo precisar de atenção."
+                  : "Sem servico aberto para voce agora. Use diario e checklist quando precisar registrar algo da embarcacao ou da rotina."}
               </div>
             )}
 
@@ -378,28 +545,94 @@ export default function NauticoPro({ profile, onLogout }) {
                     <div key={os.id} style={{ background: "rgba(255,255,255,0.055)", border: `1px solid ${os.prioridade === "urgente" ? "rgba(255,184,77,0.38)" : "rgba(255,255,255,0.08)"}`, borderRadius: 14, padding: 14 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
                         <div>
-                          <div style={{ color: C.white, fontWeight: 900, fontSize: 14 }}>{os.codigo}</div>
+                          <div style={{ color: C.white, fontWeight: 900, fontSize: 14 }}>{isMarinharia ? os.embarcacao : os.codigo}</div>
                           <div style={{ color: "rgba(255,255,255,0.46)", fontSize: 12, marginTop: 3 }}>{os.embarcacao} · {os.cliente || "Sem cliente"}</div>
                           {os.local && <div style={{ color: "rgba(255,255,255,0.36)", fontSize: 11, marginTop: 3 }}>Local: {os.local}</div>}
                         </div>
                         <StatusBadge status={os.status} />
                       </div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
-                        <span style={tagStyle}>{os.tipo || "Servico"}</span>
+                        <span style={tagStyle}>{isMarinharia ? "Rotina de limpeza" : (os.tipo || "Servico")}</span>
                         <span style={{ ...tagStyle, color: os.prioridade === "urgente" ? C.gold : "rgba(255,255,255,0.5)" }}>{os.prioridade || "normal"}</span>
                         <span style={{ ...tagStyle, color: dueTone }}>Prazo: {due || "sem data"}</span>
-                        <span style={tagStyle}>{progress.done}/{progress.total} tarefas</span>
+                        <span style={tagStyle}>{progress.done}/{progress.total} {isMarinharia ? "itens" : "tarefas"}</span>
                         <span style={tagStyle}>{Number(os.fotos || 0)} foto(s)</span>
                       </div>
-                      <p style={{ color: "rgba(255,255,255,0.62)", fontSize: 12, lineHeight: 1.45, margin: "10px 0" }}>{os.descricao || "Sem descricao."}</p>
+                      <p style={{ color: "rgba(255,255,255,0.62)", fontSize: 12, lineHeight: 1.45, margin: "10px 0" }}>{os.descricao || os.observacao || "Sem observacao."}</p>
+                      {isMarinharia && (os.itens || []).length > 0 && (
+                        <div style={{ background: "rgba(255,255,255,0.04)", borderRadius: 10, padding: "6px 10px", marginBottom: 10 }}>
+                          {(os.itens || []).slice(0, 4).map((item) => (
+                            <button key={item.id} type="button" onClick={() => toggleLimpezaItem(os.id, item.id)} style={{
+                              display: "flex", alignItems: "center", gap: 8, width: "100%",
+                              background: "transparent", border: "none", padding: "6px 0", textAlign: "left", cursor: "pointer",
+                              color: Number(item.done) ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.74)",
+                              textDecoration: Number(item.done) ? "line-through" : "none",
+                            }}>
+                              <span style={{
+                                width: 18, height: 18, borderRadius: 6, flexShrink: 0,
+                                border: `2px solid ${Number(item.done) ? C.green : "rgba(255,255,255,0.20)"}`,
+                                background: Number(item.done) ? C.green : "transparent",
+                                color: C.white, fontSize: 10, display: "grid", placeItems: "center",
+                              }}>{Number(item.done) ? "✓" : ""}</span>
+                              <span style={{ fontSize: 12 }}>{item.item}</span>
+                            </button>
+                          ))}
+                          {(os.itens || []).length > 4 && (
+                            <div style={{ color: "rgba(255,255,255,0.35)", fontSize: 11, padding: "3px 0 2px" }}>
+                              +{(os.itens || []).length - 4} item(ns) no checklist
+                            </div>
+                          )}
+                        </div>
+                      )}
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                        <button type="button" onClick={() => setTab("ordens")} style={primaryButton}>Abrir servico</button>
-                        <button type="button" onClick={() => openPhotoPanel(os)} style={ghostButton}>Foto rapida</button>
+                        <button
+                          type="button"
+                          onClick={() => isMarinharia
+                            ? (os.status !== "em_andamento" ? updateLimpezaStatus(os.id, "em_andamento") : finishLimpeza(os))
+                            : setTab("ordens")}
+                          style={primaryButton}
+                        >
+                          {isMarinharia ? (os.status !== "em_andamento" ? "Iniciar limpeza" : "Marcar pronto") : "Abrir servico"}
+                        </button>
+                        <button type="button" onClick={() => openPhotoPanel(os, isMarinharia ? "limpeza" : "ordem")} style={ghostButton}>{isMarinharia ? "Foto do barco" : "Foto rapida"}</button>
                       </div>
                     </div>
                   );
                 })}
               </div>
+            )}
+
+            {isMarinharia && Object.keys(historyByBoat).length > 0 && (
+              <section style={{ marginTop: 16 }}>
+                <div style={{ color: C.aqua, fontSize: 11, fontWeight: 900, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 8 }}>Historico por barco</div>
+                <div style={{ display: "grid", gap: 10 }}>
+                  {Object.entries(historyByBoat).map(([key, group]) => (
+                    <div key={key} style={{ background: "rgba(255,255,255,0.035)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 14, padding: 12 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
+                        <div>
+                          <div style={{ color: C.white, fontWeight: 900, fontSize: 13 }}>{group.barco}</div>
+                          <div style={{ color: "rgba(255,255,255,0.38)", fontSize: 11, marginTop: 2 }}>{group.cliente || "Sem cliente"}</div>
+                        </div>
+                        <span style={tagStyle}>{group.items.length} registro(s)</span>
+                      </div>
+                      {group.items.slice(0, 3).map((item) => {
+                        const progress = orderProgress(item);
+                        return (
+                          <div key={item.id} style={{ borderTop: "1px solid rgba(255,255,255,0.06)", paddingTop: 8, marginTop: 8 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
+                              <span style={{ color: "rgba(255,255,255,0.68)", fontSize: 12, fontWeight: 800 }}>
+                                {dateKey(item.concluido_em || item.criado_em) || "sem data"}
+                              </span>
+                              <span style={{ ...tagStyle, color: C.green }}>{progress.done}/{progress.total} feito(s)</span>
+                            </div>
+                            {item.observacao && <div style={{ color: "rgba(255,255,255,0.48)", fontSize: 11, lineHeight: 1.4, marginTop: 5 }}>{item.observacao}</div>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
           </div>
         );
@@ -456,23 +689,48 @@ export default function NauticoPro({ profile, onLogout }) {
         );
 
       case "checklist":
-        const knownChecklistValues = checklistGroups.map((group) => group.value);
+        const baseChecklistGroups = isMarinharia ? marinhariaChecklistGroups : checklistGroups;
+        const knownChecklistValues = baseChecklistGroups.map((group) => group.value);
         const extraChecklistGroups = [...new Set(checklist.map((item) => item.categoria))]
           .filter((categoria) => categoria && !knownChecklistValues.includes(categoria))
           .map((categoria) => ({ value: categoria, label: categoria, desc: "Itens criados pela equipe." }));
-        const visibleChecklistGroups = [...checklistGroups, ...extraChecklistGroups];
+        const visibleChecklistGroups = [...baseChecklistGroups, ...extraChecklistGroups];
+        const activeTemplates = isMarinharia ? marinhariaChecklistTemplates : standardChecklistTemplates;
         return (
           <div className="bordo-page-body">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
               <div>
-                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Rotina operacional</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>Checklist de campo</div>
+                <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>{isMarinharia ? "Limpeza e saída" : "Rotina operacional"}</div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{isMarinharia ? "Checklist do barco pronto" : "Checklist de campo"}</div>
                 <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                  {checklistDone}/{checklist.length} itens prontos antes de encerrar o dia.
+                  {isMarinharia
+                    ? `${checklistDone}/${checklist.length} itens para entregar a embarcacao limpa, funcional e segura.`
+                    : `${checklistDone}/${checklist.length} itens prontos antes de encerrar o dia.`}
                 </div>
               </div>
               <button onClick={() => setShowModal("checklist")} style={{ background: C.aqua, border: "none", borderRadius: 10, padding: "10px 16px", color: C.white, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>+ Item</button>
             </div>
+            <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+              {activeTemplates.map((modelo) => (
+                <button
+                  key={modelo.nome}
+                  type="button"
+                  onClick={() => adicionarModeloChecklist(modelo)}
+                  style={{ ...ghostButton, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, textAlign: "left" }}
+                >
+                  <span>
+                    <strong style={{ display: "block", color: C.white, fontSize: 12 }}>{modelo.nome}</strong>
+                    <span style={{ display: "block", color: "rgba(255,255,255,0.42)", fontSize: 11, fontWeight: 500, marginTop: 2 }}>{modelo.desc}</span>
+                  </span>
+                  <span style={{ color: C.aqua, fontWeight: 900, whiteSpace: "nowrap" }}>Adicionar</span>
+                </button>
+              ))}
+            </div>
+            {checklistMessage && (
+              <div style={{ color: /adicionado|completo|com sucesso/i.test(checklistMessage) ? C.green : C.rust, background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 700, marginBottom: 12 }}>
+                {checklistMessage}
+              </div>
+            )}
             <div style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, padding: 12, marginBottom: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between", color: "rgba(255,255,255,0.62)", fontSize: 12, fontWeight: 800, marginBottom: 8 }}>
                 <span>Progresso geral</span>
@@ -522,7 +780,7 @@ export default function NauticoPro({ profile, onLogout }) {
                 <select value={formData.categoria || ""} onChange={e => setFormData({ ...formData, categoria: e.target.value })}
                   style={{ width: "100%", padding: "12px", borderRadius: 10, border: "1px solid rgba(255,255,255,0.1)", background: "rgba(255,255,255,0.05)", color: C.white, fontSize: 14, marginBottom: 12 }}>
                   <option value="">Categoria</option>
-                  {checklistGroups.map((group) => (
+                  {visibleChecklistGroups.map((group) => (
                     <option key={group.value} value={group.value}>{group.label}</option>
                   ))}
                 </select>
@@ -596,30 +854,33 @@ export default function NauticoPro({ profile, onLogout }) {
 
       case "ordens":
         const openOrders = sortOrdersForWork(ordens.filter((os) => !isClosedOrder(os)));
+        const todoOrders = openOrders.filter((os) => os.status !== "em_andamento");
+        const doingOrders = openOrders.filter((os) => os.status === "em_andamento");
         const doneOrders = ordens.filter((os) => os.status === "concluida");
         const visibleOrders = orderView === "concluidas"
           ? doneOrders
-          : orderView === "todas"
-            ? sortOrdersForWork(ordens)
-            : openOrders;
+          : orderView === "andamento"
+            ? doingOrders
+            : todoOrders;
         return (
           <div className="bordo-page-body">
             <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Meus servicos</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{openOrders.length} em aberto</div>
+              <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Minhas OS</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{openOrders.length} OS para executar</div>
               <div style={{ color: "rgba(255,255,255,0.42)", fontSize: 12, marginTop: 4 }}>
-                Checklist, fotos e observacoes ficam registradas para o gestor acompanhar.
+                O gestor deixa a OS no seu nome e acompanha checklist, fotos e observacoes em tempo real.
               </div>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 14 }}>
-              <MiniMetric label="Abertas" value={openOrders.length} color={C.aqua} />
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10, marginBottom: 14 }}>
+              <MiniMetric label="A fazer" value={todoOrders.length} color={C.aqua} />
+              <MiniMetric label="Andamento" value={doingOrders.length} color={C.gold} />
               <MiniMetric label="Finalizadas" value={doneOrders.length} color={C.green} />
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginBottom: 14 }}>
               {[
-                ["abertas", "Abertas"],
+                ["afazer", "A fazer"],
+                ["andamento", "Em andamento"],
                 ["concluidas", "Concluidas"],
-                ["todas", "Todas"],
               ].map(([value, label]) => (
                 <button
                   key={value}
@@ -761,11 +1022,12 @@ export default function NauticoPro({ profile, onLogout }) {
         );
 
       case "fotos":
+        const photoItems = isMarinharia ? limpezas : ordens;
         return (
           <div className="bordo-page-body">
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, color: C.aqua, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase" }}>Evidencias</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>Galeria por OS</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: C.white, fontFamily: fonts.display }}>{isMarinharia ? "Galeria por limpeza" : "Galeria por OS"}</div>
             </div>
             {photoPanel && (
               <PhotoPanel
@@ -780,9 +1042,9 @@ export default function NauticoPro({ profile, onLogout }) {
               />
             )}
             <div className="bordo-list-grid">
-              {ordens.length === 0 && <div style={{ textAlign: "center", color: "rgba(255,255,255,0.25)", padding: 40 }}>Nenhuma OS para fotografar ainda</div>}
-              {ordens.map((os) => (
-                <button key={os.id} type="button" onClick={() => openPhotoPanel(os)} style={{ textAlign: "left", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, padding: 14, marginBottom: 10, cursor: "pointer" }}>
+              {photoItems.length === 0 && <div style={{ textAlign: "center", color: "rgba(255,255,255,0.25)", padding: 40 }}>{isMarinharia ? "Nenhuma limpeza para fotografar ainda" : "Nenhuma OS para fotografar ainda"}</div>}
+              {photoItems.map((os) => (
+                <button key={os.id} type="button" onClick={() => openPhotoPanel(os, isMarinharia ? "limpeza" : "ordem")} style={{ textAlign: "left", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 14, padding: 14, marginBottom: 10, cursor: "pointer" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center" }}>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 800, color: C.white }}>{os.codigo}</div>
@@ -790,7 +1052,7 @@ export default function NauticoPro({ profile, onLogout }) {
                     </div>
                     <span style={{ fontSize: 12, fontWeight: 800, color: C.aqua }}>{Number(os.fotos || 0)} foto(s)</span>
                   </div>
-                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.54)", marginTop: 8 }}>{os.descricao || "Sem descricao"}</div>
+                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.54)", marginTop: 8 }}>{os.descricao || os.observacao || "Sem observacao"}</div>
                 </button>
               ))}
             </div>
@@ -807,27 +1069,7 @@ export default function NauticoPro({ profile, onLogout }) {
       <UserBar />
       {renderTab()}
 
-      {/* Tab bar inferior */}
-      <div className="bordo-bottom-nav" style={{
-        position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)",
-        maxWidth: 480, width: "100%",
-        background: "rgba(10,37,64,0.95)", backdropFilter: "blur(12px)",
-        borderTop: "1px solid rgba(255,255,255,0.06)",
-        display: "flex", justifyContent: "space-around", padding: "6px 0",
-        paddingBottom: "calc(6px + env(safe-area-inset-bottom, 6px))",
-        zIndex: 100
-      }}>
-        {tabs.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)} style={{
-            display: "flex", flexDirection: "column", alignItems: "center", gap: 2,
-            background: "transparent", border: "none", cursor: "pointer", padding: "6px 12px",
-            opacity: tab === t.id ? 1 : 0.4, transition: "opacity 0.2s"
-          }}>
-            <span style={{ fontSize: 20 }}>{t.icon}</span>
-            <span style={{ fontSize: 10, fontWeight: 700, color: C.white, letterSpacing: 0.5 }}>{t.label}</span>
-          </button>
-        ))}
-      </div>
+      <AppNav tabs={tabs} activeTab={tab} onTabChange={setTab} />
     </div>
   );
 }
@@ -873,6 +1115,91 @@ const checklistGroups = [
   },
 ];
 
+const marinhariaChecklistGroups = [
+  {
+    value: "Limpeza externa",
+    label: "Limpeza externa",
+    desc: "Casco, convés, inox, vidros e áreas expostas prontos para uso.",
+  },
+  {
+    value: "Limpeza interna",
+    label: "Limpeza interna",
+    desc: "Cabine, banheiro, geladeira, estofados e lixo conferidos.",
+  },
+  {
+    value: "Funcionalidades",
+    label: "Funcionalidades em dia",
+    desc: "Conferências rápidas que evitam o patrão encontrar problema simples.",
+  },
+  {
+    value: "Pronto para o patrao",
+    label: "Pronto para o patrão",
+    desc: "Última passada antes da chegada: cheiro, organização, cabos e defensas.",
+  },
+  {
+    value: "Saida de barco",
+    label: "Checklist de saída",
+    desc: "Itens essenciais antes de soltar a embarcação.",
+  },
+  {
+    value: "Evidencias",
+    label: "Fotos e evidências",
+    desc: "Registro do antes, depois, pendências e avarias.",
+  },
+];
+
+const limpezaChecklistItems = [
+  ["Limpeza externa", "Casco lavado e sem marcas aparentes de sal ou sujeira"],
+  ["Limpeza externa", "Convés limpo, seco e sem produto escorregadio"],
+  ["Limpeza externa", "Inox, guarda-mancebo e ferragens limpos"],
+  ["Limpeza externa", "Vidros e acrílicos limpos sem marcas fortes"],
+  ["Limpeza interna", "Cabine aspirada e superfícies limpas"],
+  ["Limpeza interna", "Banheiro limpo, seco e sem odor"],
+  ["Limpeza interna", "Geladeira, armários e lixeira conferidos"],
+  ["Limpeza interna", "Estofados e áreas de descanso organizados"],
+  ["Pronto para o patrao", "Cabos, defensas e passarela em ordem"],
+  ["Pronto para o patrao", "Cheiro, umidade e visual geral conferidos"],
+  ["Evidencias", "Foto final da embarcação pronta anexada"],
+];
+
+const saidaChecklistItems = [
+  ["Saida de barco", "Combustível e água conferidos para a saída"],
+  ["Saida de barco", "Cabos, defensas e âncora prontos para manobra"],
+  ["Saida de barco", "Documentos, chave e autorização conferidos"],
+  ["Seguranca", "Coletes e itens de salvatagem acessíveis"],
+  ["Seguranca", "Extintores e sinalizadores dentro da validade"],
+  ["Funcionalidades", "Baterias, chave geral e painel ligados sem alerta"],
+  ["Funcionalidades", "Luzes, bomba de porão e buzina testadas"],
+  ["Funcionalidades", "Motor ligado e sem vazamento, fumaça ou alarme aparente"],
+  ["Evidencias", "Pendência encontrada registrada com foto ou observação"],
+];
+
+const standardChecklistTemplates = [
+  {
+    nome: "Modelo operacional",
+    desc: "Itens gerais de serviço, segurança, evidências e encerramento.",
+    itens: [
+      ["Pre-servico", "OS lida: embarcacao, local, escopo e prioridade conferidos"],
+      ["Pre-servico", "Ferramentas, EPIs e material principal separados"],
+      ["Evidencias", "Foto antes do servico anexada quando fizer sentido"],
+      ["Encerramento", "Checklist da OS concluido ou pendencias explicadas"],
+    ],
+  },
+];
+
+const marinhariaChecklistTemplates = [
+  {
+    nome: "Modelo de limpeza",
+    desc: "Checklist completo para entregar a embarcação limpa e organizada.",
+    itens: limpezaChecklistItems,
+  },
+  {
+    nome: "Modelo de saída",
+    desc: "Conferência rápida antes de soltar o barco.",
+    itens: saidaChecklistItems,
+  },
+];
+
 function MiniMetric({ label, value, color, compact = false }) {
   return (
     <div style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, padding: compact ? 10 : 12 }}>
@@ -896,10 +1223,36 @@ function PhotoPanel({ panel, form, message, saving, onClose, onSubmit, onFile, o
       {message && <div style={{ color: /sucesso|pronta|compactando/i.test(message) ? C.green : C.rust, background: "rgba(255,255,255,0.05)", borderRadius: 10, padding: 10, fontSize: 12, fontWeight: 700 }}>{message}</div>}
 
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 10 }}>
-        <label style={fieldStyle}>
+        <div style={fieldStyle}>
           Foto
-          <input type="file" accept="image/*" onChange={(event) => onFile(event.target.files?.[0])} style={inputStyle} />
-        </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <label style={{ ...primaryButton, textAlign: "center", cursor: "pointer" }}>
+              Tirar foto
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(event) => {
+                  onFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+                style={{ display: "none" }}
+              />
+            </label>
+            <label style={{ ...ghostButton, textAlign: "center", cursor: "pointer" }}>
+              Escolher arquivo
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(event) => {
+                  onFile(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+                style={{ display: "none" }}
+              />
+            </label>
+          </div>
+        </div>
         <label style={fieldStyle}>
           Tipo de foto
           <select value={form.categoria} onChange={(event) => onChange("categoria", event.target.value)} style={inputStyle}>
@@ -914,7 +1267,7 @@ function PhotoPanel({ panel, form, message, saving, onClose, onSubmit, onFile, o
         <button type="submit" disabled={saving} style={primaryButton}>{saving ? "Salvando..." : "Salvar foto"}</button>
       </form>
 
-      {panel.fotos.length === 0 && <div style={{ textAlign: "center", color: "rgba(255,255,255,0.25)", padding: 20 }}>Nenhuma foto anexada nesta OS</div>}
+      {panel.fotos.length === 0 && <div style={{ textAlign: "center", color: "rgba(255,255,255,0.25)", padding: 20 }}>{panel.tipo === "limpeza" ? "Nenhuma foto anexada nesta limpeza" : "Nenhuma foto anexada nesta OS"}</div>}
       {panel.fotos.length > 0 && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 10 }}>
           {panel.fotos.map((foto) => (

@@ -46,6 +46,13 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState(initialInviteToken);
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [installDismissed, setInstallDismissed] = useState(() => (
+    typeof window !== "undefined" && localStorage.getItem("bordo_install_dismissed") === "1"
+  ));
+  const [isOnline, setIsOnline] = useState(() => (
+    typeof navigator === "undefined" ? true : navigator.onLine
+  ));
 
   useEffect(() => {
     const token = localStorage.getItem("bordo_token");
@@ -73,6 +80,31 @@ export default function App() {
     restoreSession();
   }, []);
 
+  useEffect(() => {
+    const handleBeforeInstall = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+      setInstallDismissed(localStorage.getItem("bordo_install_dismissed") === "1");
+    };
+    const handleInstalled = () => {
+      setInstallPrompt(null);
+      setInstallDismissed(true);
+      localStorage.setItem("bordo_install_dismissed", "1");
+    };
+    const updateConnection = () => setIsOnline(navigator.onLine);
+
+    window.addEventListener("beforeinstallprompt", handleBeforeInstall);
+    window.addEventListener("appinstalled", handleInstalled);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleInstalled);
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+    };
+  }, []);
+
   const navigate = (s, p) => {
     if (p) {
       setProfile(p);
@@ -92,6 +124,18 @@ export default function App() {
     localStorage.removeItem("bordo_profile");
     setProfile(null);
     setScreen("landing");
+  };
+
+  const installOnPhone = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => null);
+    setInstallPrompt(null);
+  };
+
+  const dismissInstall = () => {
+    setInstallDismissed(true);
+    localStorage.setItem("bordo_install_dismissed", "1");
   };
 
   const canUseAdminApp = profile && ["proprietario", "gestor"].includes(profile.accessRole);
@@ -121,6 +165,110 @@ export default function App() {
         .bordo-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; }
         .bordo-list-grid > * { min-width: 0; }
         .bordo-desktop-only { display: none; }
+        .bordo-bottom-nav {
+          position: fixed;
+          bottom: 0;
+          left: 50%;
+          transform: translateX(-50%);
+          max-width: 480px;
+          width: 100%;
+          background: rgba(10,37,64,0.96);
+          backdrop-filter: blur(12px);
+          border-top: 1px solid rgba(255,255,255,0.08);
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          gap: 4px;
+          padding: 6px;
+          padding-bottom: calc(6px + env(safe-area-inset-bottom, 6px));
+          z-index: 100;
+        }
+        .bordo-nav-button {
+          min-width: 0;
+          min-height: 56px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 2px;
+          border-radius: 14px;
+          cursor: pointer;
+          padding: 6px 4px;
+          transition: opacity 0.2s, background 0.2s, border-color 0.2s;
+        }
+        .bordo-nav-label {
+          width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-size: 10px;
+          font-weight: 800;
+          color: ${C.white};
+          text-align: center;
+        }
+        .bordo-nav-menu {
+          position: absolute;
+          right: 0;
+          bottom: calc(100% + 10px);
+          width: min(260px, calc(100vw - 24px));
+          background: rgba(8,31,54,0.98);
+          border: 1px solid rgba(255,255,255,0.10);
+          border-radius: 16px;
+          box-shadow: 0 20px 70px rgba(0,0,0,0.34);
+          padding: 8px;
+          display: grid;
+          gap: 4px;
+        }
+        .bordo-nav-menu-item {
+          border: none;
+          background: transparent;
+          border-radius: 11px;
+          padding: 10px;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          cursor: pointer;
+          font-size: 13px;
+          font-weight: 800;
+          text-align: left;
+        }
+        .bordo-nav-divider {
+          height: 1px;
+          background: rgba(255,255,255,0.08);
+          margin: 4px 2px;
+        }
+        .bordo-install-banner {
+          position: fixed;
+          left: 50%;
+          bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+          transform: translateX(-50%);
+          z-index: 150;
+          width: min(440px, calc(100vw - 24px));
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 12px;
+          border-radius: 16px;
+          border: 1px solid rgba(255,255,255,0.12);
+          background: rgba(8,31,54,0.97);
+          box-shadow: 0 18px 50px rgba(0,0,0,0.28);
+        }
+        .bordo-connection-banner {
+          position: fixed;
+          top: 10px;
+          left: 50%;
+          transform: translateX(-50%);
+          z-index: 180;
+          width: min(440px, calc(100vw - 24px));
+          border-radius: 12px;
+          padding: 10px 12px;
+          background: rgba(247,181,80,0.94);
+          color: ${C.ocean};
+          font-size: 12px;
+          font-weight: 900;
+          text-align: center;
+          box-shadow: 0 12px 34px rgba(0,0,0,0.24);
+        }
 
         @media (min-width: 900px) {
           body { background: radial-gradient(circle at top left, rgba(23,168,189,0.18), transparent 34%), ${C.ocean}; }
@@ -159,15 +307,25 @@ export default function App() {
             height: auto !important;
             border: 1px solid rgba(255,255,255,0.08) !important;
             border-radius: 24px !important;
-            flex-direction: column !important;
+            display: grid !important;
+            grid-template-columns: 1fr !important;
             gap: 8px !important;
             padding: 14px 8px !important;
             box-shadow: 0 18px 60px rgba(0,0,0,0.18);
           }
-          .bordo-bottom-nav button {
+          .bordo-nav-button {
             width: 100% !important;
             padding: 10px 6px !important;
             border-radius: 16px !important;
+          }
+          .bordo-nav-menu {
+            left: calc(100% + 12px) !important;
+            right: auto !important;
+            top: 0 !important;
+            bottom: auto !important;
+          }
+          .bordo-install-banner {
+            bottom: 24px;
           }
           .bordo-desktop-only { display: block; }
         }
@@ -194,6 +352,28 @@ export default function App() {
           }
         }
       `}</style>
+
+      {!isOnline && (
+        <div className="bordo-connection-banner">
+          Sem internet agora. Registros pendentes sincronizam quando a conexao voltar.
+        </div>
+      )}
+      {installPrompt && !installDismissed && (
+        <div className="bordo-install-banner">
+          <div>
+            <div style={{ color: C.white, fontWeight: 900, fontSize: 13 }}>Instalar no celular</div>
+            <div style={{ color: "rgba(255,255,255,0.52)", fontSize: 11, marginTop: 2 }}>Acesso rapido para OS, fotos e equipe.</div>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            <button type="button" onClick={dismissInstall} style={{ border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.06)", color: "rgba(255,255,255,0.72)", borderRadius: 10, padding: "8px 10px", fontWeight: 800 }}>
+              Depois
+            </button>
+            <button type="button" onClick={installOnPhone} style={{ border: "none", background: C.aqua, color: C.white, borderRadius: 10, padding: "8px 10px", fontWeight: 900 }}>
+              Instalar
+            </button>
+          </div>
+        </div>
+      )}
 
       {screen === "landing" && <Landing onStart={() => navigate("login")} />}
       {screen === "convite" && (

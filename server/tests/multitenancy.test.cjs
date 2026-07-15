@@ -284,6 +284,56 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   const deniedBoatPhotos = await request(`/embarcacoes/${createdBoat.body.id}/fotos`, {}, second.body.token);
   assert.equal(deniedBoatPhotos.status, 404);
 
+  const cleaning = await request("/limpezas", {
+    method: "POST",
+    body: JSON.stringify({
+      cliente_id: createdClient.body.id,
+      embarcacao_id: createdBoat.body.id,
+      responsavel_id: auxiliar.body.id,
+      prioridade: "alta",
+      local: "Pier 2",
+      previsao: "2026-07-03",
+      tarefas: ["Lavar conves", "Registrar foto final"],
+    }),
+  }, first.body.token);
+  assert.equal(cleaning.status, 201);
+  assert.equal(cleaning.body.cliente, "Cliente Marina");
+  assert.equal(cleaning.body.embarcacao, "Lancha Privada");
+  assert.equal(cleaning.body.responsavel, "Auxiliar Um");
+  assert.equal(cleaning.body.itens.length, 2);
+
+  const cleaningItem = await request(`/limpezas/${cleaning.body.id}/item/${cleaning.body.itens[0].id}`, {
+    method: "PUT",
+  }, first.body.token);
+  assert.equal(cleaningItem.status, 200);
+  assert.equal(Number(cleaningItem.body.itens[0].done), 1);
+
+  const cleaningPhoto = await request(`/limpezas/${cleaning.body.id}/fotos`, {
+    method: "POST",
+    body: JSON.stringify({ url: samplePhoto, legenda: "Conves limpo", categoria: "depois" }),
+  }, first.body.token);
+  assert.equal(cleaningPhoto.status, 201);
+  assert.equal(cleaningPhoto.body.storage_provider, "local_volume");
+  assert.match(cleaningPhoto.body.url, /^\/uploads\//);
+
+  const cleaningStatus = await request(`/limpezas/${cleaning.body.id}/status`, {
+    method: "PUT",
+    body: JSON.stringify({ status: "concluida" }),
+  }, first.body.token);
+  assert.equal(cleaningStatus.status, 200);
+  assert.equal(cleaningStatus.body.status, "concluida");
+  assert.ok(cleaningStatus.body.concluido_em);
+
+  const firstCleanings = await request("/limpezas", {}, first.body.token);
+  const secondCleanings = await request("/limpezas", {}, second.body.token);
+  assert.equal(firstCleanings.status, 200);
+  assert.equal(firstCleanings.body.length, 1);
+  assert.equal(secondCleanings.status, 200);
+  assert.equal(secondCleanings.body.length, 0);
+
+  const deniedCleaning = await request(`/limpezas/${cleaning.body.id}/fotos`, {}, second.body.token);
+  assert.equal(deniedCleaning.status, 404);
+
   const clientHistory = await request(`/clientes/${createdClient.body.id}/historico`, {}, first.body.token);
   assert.equal(clientHistory.status, 200);
   assert.equal(clientHistory.body.cliente.nome, "Cliente Marina");
@@ -296,6 +346,8 @@ test("isola dados entre empresas e aplica permissoes", async () => {
   assert.equal(boatHistory.body.embarcacao.nome, "Lancha Privada");
   assert.equal(boatHistory.body.ordens.length, 1);
   assert.equal(boatHistory.body.ordens[0].codigo, createdOrder.body.codigo);
+  assert.equal(boatHistory.body.limpezas.length, 1);
+  assert.equal(boatHistory.body.limpezas[0].codigo, cleaning.body.codigo);
 
   const deniedClientHistory = await request(`/clientes/${createdClient.body.id}/historico`, {}, second.body.token);
   const deniedBoatHistory = await request(`/embarcacoes/${createdBoat.body.id}/historico`, {}, second.body.token);
