@@ -75,7 +75,11 @@ function secureCompare(received, expected) {
 
 function verifyMercadoPagoSignature(req) {
   const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
-  if (!secret) return;
+  if (!secret) {
+    const error = new Error("MERCADOPAGO_WEBHOOK_SECRET nao configurado");
+    error.statusCode = 503;
+    throw error;
+  }
 
   const signature = req.headers["x-signature"];
   const requestId = req.headers["x-request-id"];
@@ -97,10 +101,37 @@ function verifyMercadoPagoSignature(req) {
     error.statusCode = 401;
     throw error;
   }
+
+  const timestampNumber = Number(timestamp);
+  const timestampMs = timestampNumber < 1e12 ? timestampNumber * 1000 : timestampNumber;
+  if (!Number.isFinite(timestampMs) || Math.abs(Date.now() - timestampMs) > 5 * 60 * 1000) {
+    const error = new Error("Assinatura Mercado Pago expirada");
+    error.statusCode = 401;
+    throw error;
+  }
+}
+
+function verifyTestWebhook(req) {
+  if (process.env.NODE_ENV === "production") {
+    const error = new Error("Webhook de teste indisponivel em producao");
+    error.statusCode = 404;
+    throw error;
+  }
+  const secret = clean(process.env.BORDO_PAYMENT_TEST_SECRET);
+  const received = clean(req.headers["x-bordo-test-secret"]);
+  if (!secret || !secureCompare(received, secret)) {
+    const error = new Error("Webhook de teste nao autorizado");
+    error.statusCode = 401;
+    throw error;
+  }
 }
 
 async function mercadoPagoRequest(path, options = {}) {
-  const response = await fetch(`https://api.mercadopago.com${path}`, {
+  const configuredBaseUrl = clean(process.env.MERCADOPAGO_API_BASE_URL);
+  const baseUrl = process.env.NODE_ENV === "production" || !configuredBaseUrl
+    ? "https://api.mercadopago.com"
+    : configuredBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${baseUrl}${path}`, {
     ...options,
     headers: {
       ...mercadoPagoHeaders(),
@@ -125,6 +156,21 @@ async function getEmpresa(empresaId) {
      FROM empresas
      WHERE id = ?`,
   ).get(empresaId);
+}
+
+async function recordPaymentEvent({ empresaId, provider, eventId, tipo, status, payload }) {
+  const existing = await db.prepare(
+    `SELECT id FROM pagamento_eventos
+     WHERE empresa_id = ? AND provider = ? AND event_id = ? AND tipo = ?
+     LIMIT 1`,
+  ).get(empresaId, provider, eventId, tipo);
+  if (existing) return false;
+
+  await db.prepare(
+    `INSERT INTO pagamento_eventos (empresa_id,provider,event_id,tipo,status,payload)
+     VALUES (?,?,?,?,?,?)`,
+  ).run(empresaId, provider, eventId, tipo, status, JSON.stringify(payload).slice(0, 4000));
+  return true;
 }
 
 router.post("/checkout", auth, canManage, async (req, res) => {
@@ -171,10 +217,14 @@ router.post("/checkout", auth, canManage, async (req, res) => {
       empresa.id,
     );
 
-    await db.prepare(
-      `INSERT INTO pagamento_eventos (empresa_id,provider,event_id,tipo,status,payload)
-       VALUES (?,?,?,?,?,?)`,
-    ).run(empresa.id, "mercadopago", clean(data.id), "checkout.created", clean(data.status), JSON.stringify(data).slice(0, 4000));
+    await recordPaymentEvent({
+      empresaId: empresa.id,
+      provider: "mercadopago",
+      eventId: clean(data.id),
+      tipo: "checkout.created",
+      status: clean(data.status),
+      payload: data,
+    });
 
     await audit(req.usuario, "assinatura", empresa.id, "checkout", `Checkout Mercado Pago ${plano} criado`, empresa, data);
     return res.status(201).json({
@@ -236,12 +286,16 @@ async function syncMercadoPagoSubscription(subscriptionId) {
     reference.empresaId,
   );
 
-  await db.prepare(
-    `INSERT INTO pagamento_eventos (empresa_id,provider,event_id,tipo,status,payload)
-     VALUES (?,?,?,?,?,?)`,
-  ).run(reference.empresaId, "mercadopago", clean(subscription.id || subscriptionId), "preapproval.synced", billingStatus, JSON.stringify(subscription).slice(0, 4000));
+  const recorded = await recordPaymentEvent({
+    empresaId: reference.empresaId,
+    provider: "mercadopago",
+    eventId: clean(subscription.id || subscriptionId),
+    tipo: "preapproval.synced",
+    status: billingStatus,
+    payload: subscription,
+  });
 
-  return { empresaId: reference.empresaId, plano: reference.plano, billingStatus };
+  return { empresaId: reference.empresaId, plano: reference.plano, billingStatus, duplicate: !recorded };
 }
 
 async function syncMercadoPagoPayment(paymentId) {
@@ -249,10 +303,14 @@ async function syncMercadoPagoPayment(paymentId) {
   const reference = parseExternalReference(payment.external_reference);
   if (!reference) return null;
 
-  await db.prepare(
-    `INSERT INTO pagamento_eventos (empresa_id,provider,event_id,tipo,status,payload)
-     VALUES (?,?,?,?,?,?)`,
-  ).run(reference.empresaId, "mercadopago", clean(payment.id || paymentId), "payment.synced", clean(payment.status), JSON.stringify(payment).slice(0, 4000));
+  const recorded = await recordPaymentEvent({
+    empresaId: reference.empresaId,
+    provider: "mercadopago",
+    eventId: clean(payment.id || paymentId),
+    tipo: "payment.synced",
+    status: clean(payment.status),
+    payload: payment,
+  });
 
   if (payment.status === "approved") {
     await db.prepare(
@@ -263,7 +321,7 @@ async function syncMercadoPagoPayment(paymentId) {
     ).run(reference.plano, reference.empresaId);
   }
 
-  return { empresaId: reference.empresaId, plano: reference.plano, status: payment.status };
+  return { empresaId: reference.empresaId, plano: reference.plano, status: payment.status, duplicate: !recorded };
 }
 
 router.post("/webhook/:provider", async (req, res) => {
@@ -282,6 +340,11 @@ router.post("/webhook/:provider", async (req, res) => {
     return res.json({ ok: true });
   }
 
+  if (provider !== "test") {
+    return res.status(404).json({ erro: "Provider de webhook nao suportado" });
+  }
+  verifyTestWebhook(req);
+
   const eventId = clean(req.body.id || req.body.event_id || `${provider}_${Date.now()}`);
   const tipo = clean(req.body.type || req.body.tipo || "");
   const status = clean(req.body.status || req.body.billing_status || "");
@@ -289,10 +352,15 @@ router.post("/webhook/:provider", async (req, res) => {
 
   if (!empresaId || !tipo) return res.status(400).json({ erro: "empresa_id e tipo sao obrigatorios" });
 
-  await db.prepare(
-    `INSERT INTO pagamento_eventos (empresa_id,provider,event_id,tipo,status,payload)
-     VALUES (?,?,?,?,?,?)`,
-  ).run(empresaId, provider, eventId, tipo, status, JSON.stringify(req.body).slice(0, 4000));
+  const recorded = await recordPaymentEvent({
+    empresaId,
+    provider,
+    eventId,
+    tipo,
+    status,
+    payload: req.body,
+  });
+  if (!recorded) return res.json({ ok: true, duplicate: true });
 
   if (commercialStatuses.includes(status)) {
     await db.prepare(
