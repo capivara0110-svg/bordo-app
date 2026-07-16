@@ -120,10 +120,10 @@ Nota tecnica importante:
 
 ### Fase 7 - SaaS comercial
 
-- [ ] Checkout e cobranca recorrente
-- [ ] Webhooks de pagamento
-- [ ] Bloqueio por inadimplencia sem perda de dados
-- [ ] Painel interno de assinaturas
+- [x] Checkout e cobranca recorrente
+- [x] Webhooks de pagamento assinados e idempotentes
+- [x] Bloqueio por inadimplencia sem perda de dados
+- [x] Painel interno de assinaturas
 - [ ] Remocao dos acessos demonstrativos em producao
 - [ ] Politica de privacidade, termos e LGPD
 
